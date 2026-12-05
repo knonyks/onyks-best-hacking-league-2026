@@ -26,24 +26,11 @@
 #include "map_cursor.h"
 #include "map_tiles.h"
 
-// ---------------------------------------------------------------- pins (see README in the repo)
-// E-Ink and the SD card share the VSPI bus (SPI3_HOST on ESP32).
-#define PIN_VSPI_MOSI 23
-#define PIN_VSPI_MISO 19   // used by the SD card
-#define PIN_VSPI_SCK 18
-#define PIN_EPD_CS 5
-#define PIN_EPD_DC 33
-#define PIN_EPD_RST 32
-#define PIN_EPD_BUSY 34
-#define PIN_SD_CS 4        // ASSUMPTION - SD card CS is not in the README; change if wired elsewhere
+#include "pins.h"   // all pins: include/pins.h
 
-// GPS is on GPIO1/GPIO3 = UART0 = the USB console / flashing port.
-// It can't share it with the logs, so it is off by default: the map uses POS_LAT/POS_LON.
-// Better: move the GPS to UART2 (e.g. GPIO16 = RX, GPIO17 = TX) and set USE_GPS 1.
+// GPS is on UART0 (GPIO1/3) = the USB console, so it is off by default: the map uses POS_LAT/POS_LON.
+// To use it, turn the console off in menuconfig (see include/pins.h) and set USE_GPS 1.
 #define USE_GPS 0
-#define GPS_UART UART_NUM_2
-#define PIN_GPS_RX 16      // ESP RX <- GPS TX
-#define PIN_GPS_TX 17      // ESP TX -> GPS RX
 
 // ---------------------------------------------------------------- map settings
 #define POS_LAT 52.217107        // position shown on the map (Warsaw, Plac Politechniki)
