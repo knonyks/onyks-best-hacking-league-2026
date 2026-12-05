@@ -1,0 +1,22 @@
+## Piny
+
+| GPIO | Urządzenie | Sygnał |
+|---|---|---|
+| GPIO23 | E-Ink | MOSI (VSPI) |
+| GPIO19 | E-Ink | MISO (VSPI) |
+| GPIO18 | E-Ink | SCK (VSPI) |
+| GPIO5  | E-Ink | CS (VSPI) |
+| GPIO33 | E-Ink | DC Data Command |
+| GPIO32 | E-Ink | RST Reset |
+| GPIX34 | E-Ink | Busy |
+| GPIO13 | LoRa & SIM | MOSI (HSPI) |
+| GPIO12 | LoRa & SIM | MISO (HSPI) |
+| GPIO14 | LoRa & SIM | SCK (HSPI) |
+| GPIO15 | LoRa & SIM | CS (HSPI) |
+| GPIO21 | Accel & Gyro | SDA |
+| GPIO22 | Accel & Gyro | SCL |
+| GPIO1 | GPS | TX | 
+| GPIO3 | GPS | RX | 
+| GPIO27 | Enkoder | A (CLK) |
+| GPIO26 | Enkoder | B (DT) |
+| GPIO25 | Enkoder | SW (przycisk) |
