@@ -1,0 +1,8 @@
+Id bunkra 03
+Kordynaty 
+Id incydentu 01 // zawalony tunel
+kordynat incydentu 
+
+
+
+
