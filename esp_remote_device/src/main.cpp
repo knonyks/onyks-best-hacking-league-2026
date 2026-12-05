@@ -18,6 +18,7 @@
 #include <string.h>
 #include <sys/stat.h>
 
+#include "driver/gpio.h"
 #include "driver/sdspi_host.h"
 #include "driver/spi_common.h"
 #include "esp_chip_info.h"
@@ -85,19 +86,29 @@ static void logMemory(const char* when) {
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
 }
 
-// ---------------------------------------------------------------- [1/5] SPI bus
+// ---------------------------------------------------------------- [1/5] SPI bus for the SD card
+// The SD card is on HSPI (SPI2_HOST) together with LoRa; the E-Ink has its own VSPI bus.
 static bool initSpiBus() {
-  ESP_LOGI(TAG, "[1/5] SPI bus VSPI (SPI3_HOST): MOSI %d, MISO %d, SCK %d ...", PIN_VSPI_MOSI, PIN_VSPI_MISO,
-           PIN_VSPI_SCK);
+  ESP_LOGI(TAG, "[1/5] SPI bus HSPI (SPI2_HOST): MOSI %d, MISO %d, SCK %d ...", PIN_HSPI_MOSI, PIN_HSPI_MISO,
+           PIN_HSPI_SCK);
   int64_t t0 = esp_timer_get_time();
+
+  // LoRa shares this bus: keep its CS high so it stays off the MISO line while the SD card talks.
+  gpio_config_t cs = {};
+  cs.pin_bit_mask = 1ULL << PIN_LORA_CS;
+  cs.mode = GPIO_MODE_OUTPUT;
+  gpio_config(&cs);
+  gpio_set_level((gpio_num_t)PIN_LORA_CS, 1);
+  ESP_LOGI(TAG, "      LoRa CS (GPIO%d) held HIGH (deselected)", PIN_LORA_CS);
+
   spi_bus_config_t bus = {};
-  bus.mosi_io_num = PIN_VSPI_MOSI;
-  bus.miso_io_num = PIN_VSPI_MISO;
-  bus.sclk_io_num = PIN_VSPI_SCK;
+  bus.mosi_io_num = PIN_HSPI_MOSI;
+  bus.miso_io_num = PIN_HSPI_MISO;
+  bus.sclk_io_num = PIN_HSPI_SCK;
   bus.quadwp_io_num = -1;
   bus.quadhd_io_num = -1;
   bus.max_transfer_sz = 4096;
-  esp_err_t err = spi_bus_initialize(SPI3_HOST, &bus, SPI_DMA_CH_AUTO);
+  esp_err_t err = spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "[1/5] SPI bus FAILED: %s", esp_err_to_name(err));
     return false;
@@ -131,17 +142,17 @@ static void listSdCard() {
 }
 
 static bool mountSdCard() {
-  ESP_LOGI(TAG, "[2/5] SD card: CS %d, %d kHz, mounting at %s ...", PIN_SD_CS, SD_FREQ_KHZ, SD_MOUNT);
+  ESP_LOGI(TAG, "[2/5] SD card (HSPI): CS %d, %d kHz, mounting at %s ...", PIN_SD_CS, SD_FREQ_KHZ, SD_MOUNT);
   ESP_LOGI(TAG, "      (if nothing follows for a long time: check SD wiring, CS pin and 3.3 V power)");
   int64_t t0 = esp_timer_get_time();
 
   sdmmc_host_t host = SDSPI_HOST_DEFAULT();
-  host.slot = SPI3_HOST;
+  host.slot = SPI2_HOST;
   host.max_freq_khz = SD_FREQ_KHZ;
 
   sdspi_device_config_t slot = SDSPI_DEVICE_CONFIG_DEFAULT();
   slot.gpio_cs = (gpio_num_t)PIN_SD_CS;
-  slot.host_id = SPI3_HOST;
+  slot.host_id = SPI2_HOST;
 
   esp_vfs_fat_sdmmc_mount_config_t mount = {};
   mount.format_if_mount_failed = false;   // never erase the card
@@ -153,8 +164,8 @@ static bool mountSdCard() {
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "[2/5] SD card FAILED after %d ms: %s", msSince(t0), esp_err_to_name(err));
     if (err == ESP_ERR_TIMEOUT || err == ESP_ERR_INVALID_RESPONSE || err == ESP_ERR_INVALID_CRC)
-      ESP_LOGE(TAG, "      card not answering: wiring (MISO %d!), CS %d, power, or try SD_FREQ_KHZ 4000",
-               PIN_VSPI_MISO, PIN_SD_CS);
+      ESP_LOGE(TAG, "      card not answering: wiring (SCK %d, MOSI %d, MISO %d, CS %d), power, or SD_FREQ_KHZ 4000",
+               PIN_HSPI_SCK, PIN_HSPI_MOSI, PIN_HSPI_MISO, PIN_SD_CS);
     else if (err == ESP_FAIL)
       ESP_LOGE(TAG, "      card answers but has no FAT filesystem: format it as FAT32");
     return false;
@@ -186,7 +197,7 @@ static bool initDisplay() {
   ESP_LOGI(TAG, "[4/5] display ...");
   int64_t t0 = esp_timer_get_time();
   epd::Pins pins = {PIN_VSPI_SCK, PIN_VSPI_MOSI, PIN_EPD_CS, PIN_EPD_DC, PIN_EPD_RST, PIN_EPD_BUSY, SPI3_HOST};
-  esp_err_t err = display.begin(pins);   // bus may already be initialized -> only adds the display
+  esp_err_t err = display.begin(pins);   // sets up its own VSPI bus
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "[4/5] display FAILED: %s", esp_err_to_name(err));
     return false;

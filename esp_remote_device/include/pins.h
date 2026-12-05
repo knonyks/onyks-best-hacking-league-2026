@@ -2,23 +2,22 @@
 // Keep in sync with the "Piny" table in the repo README.
 #pragma once
 
-// ---------------------------------------------------------------- VSPI (SPI3_HOST): E-Ink + SD card
+// ---------------------------------------------------------------- VSPI (SPI3_HOST): E-Ink
 #define PIN_VSPI_MOSI 23
-#define PIN_VSPI_MISO 19
+#define PIN_VSPI_MISO 19 // not used by the E-Ink (it only receives)
 #define PIN_VSPI_SCK 18
 #define PIN_EPD_CS 5
 #define PIN_EPD_DC 33    // Data / Command
 #define PIN_EPD_RST 32   // Reset
 #define PIN_EPD_BUSY 34  // input-only pin - OK for BUSY
-#define PIN_SD_CS 16     // NOT IN THE README YET - SD card CS on the same VSPI bus (GPIO4 is now LoRa CS);
-                         // GPIO16/17 are free on ESP32-WROOM; change if wired elsewhere and add it to the README
 
-// ---------------------------------------------------------------- HSPI (SPI2_HOST): LoRa & SIM
+// ---------------------------------------------------------------- HSPI (SPI2_HOST): LoRa + SD card
+// ("SIM" in the README = the SD card reader)
 #define PIN_HSPI_MOSI 13
-#define PIN_HSPI_MISO 12 // strapping pin! must be LOW at boot, otherwise the ESP32 won't start
+#define PIN_HSPI_MISO 12 // strapping pin! must be LOW at boot (see the note at the end)
 #define PIN_HSPI_SCK 14
-#define PIN_LORA_CS 4
-#define PIN_SIM_CS 15    // strapping pin (boot log on/off) - fine as CS
+#define PIN_LORA_CS 4    // must be held HIGH while the SD card is used (shared bus)
+#define PIN_SD_CS 15     // SD card ("SIM" in the README); strapping pin (boot log on/off) - fine as CS
 
 // ---------------------------------------------------------------- I2C: accelerometer & gyro
 #define PIN_I2C_SDA 21
@@ -36,3 +35,8 @@
 #define PIN_ENC_A 27     // CLK
 #define PIN_ENC_B 26     // DT
 #define PIN_ENC_SW 25    // button
+
+// Note on GPIO12: if it is HIGH at power-up, the ESP32 sets the flash voltage to 1.8 V and
+// may not boot (garbage / reboot loop). SD card modules often have a pull-up on MISO.
+// If the board does not start with the SD module connected, burn the flash voltage fuse once:
+//   espefuse.py --port COMx set_flash_voltage 3.3V
