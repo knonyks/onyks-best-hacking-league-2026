@@ -1,23 +1,36 @@
 ## Piny
 
+Definicje w kodzie: `esp_remote_device/include/pins.h` (przy zmianie pinów popraw oba miejsca).
+
 | GPIO | Urządzenie | Sygnał |
 |---|---|---|
-| GPIO23 | E-Ink | MOSI (VSPI) |
-| GPIO19 | E-Ink | MISO (VSPI) |
-| GPIO18 | E-Ink | SCK (VSPI) |
-| GPIO5  | E-Ink | CS (VSPI) |
+| GPIO13 | E-Ink & SD | MOSI (HSPI) |
+| GPIO12 | E-Ink & SD | MISO (HSPI) |
+| GPIO14 | E-Ink & SD | SCK (HSPI) |
+| GPIO4  | E-Ink | CS (HSPI) |
 | GPIO33 | E-Ink | DC Data Command |
 | GPIO32 | E-Ink | RST Reset |
-| GPIX34 | E-Ink | Busy |
-| GPIO13 | LoRa & SIM | MOSI (HSPI) |
-| GPIO12 | LoRa & SIM | MISO (HSPI) |
-| GPIO14 | LoRa & SIM | SCK (HSPI) |
-| GPIO4 | LoRa  | CS (HSPI) |
-| GPIO15 | SIM | CS (HSPI) |
+| GPIO34 | E-Ink | Busy |
+| GPIO15 | SD | CS (HSPI) |
+| GPIO23 | LoRa | MOSI (VSPI) |
+| GPIO19 | LoRa | MISO (VSPI) |
+| GPIO18 | LoRa | SCK (VSPI) |
+| GPIO5  | LoRa | CS (VSPI) |
 | GPIO21 | Accel & Gyro | SDA |
 | GPIO22 | Accel & Gyro | SCL |
-| GPIO1 | GPS | TX | 
-| GPIO3 | GPS | RX | 
+| GPIO1  | GPS | ESP TX → GPS RX (UART0) |
+| GPIO3  | GPS | ESP RX ← GPS TX (UART0) |
 | GPIO27 | Enkoder | A (CLK) |
 | GPIO26 | Enkoder | B (DT) |
 | GPIO25 | Enkoder | SW (przycisk) |
+
+### Uwagi
+
+- **HSPI** (`SPI2_HOST`) dzielą E-Ink i karta SD – każde ma swój CS. **VSPI** (`SPI3_HOST`) ma tylko LoRa.
+- **GPIO12** (MISO karty SD) to pin konfiguracyjny: przy włączaniu musi być w stanie niskim, inaczej
+  ESP32 ustawi napięcie flash na 1,8 V i może nie wystartować. Jeśli płytka nie startuje z podłączoną kartą:
+  `espefuse.py --port COMx set_flash_voltage 3.3V` (jednorazowo, nieodwracalne).
+- **GPIO1/GPIO3** to UART0 – konsola USB i wgrywanie programu. GPS działa tam tylko przy wyłączonej konsoli
+  (menuconfig → ESP System Settings → Channel for console output → None) i trzeba go odłączać przy wgrywaniu.
+- **GPIO34** jest tylko wejściem – w sam raz na BUSY.
+- GPIO5 i GPIO15 to też piny konfiguracyjne, ale jako CS (stan wysoki w spoczynku) nie przeszkadzają.

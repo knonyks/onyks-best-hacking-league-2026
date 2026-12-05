@@ -86,20 +86,21 @@ static void logMemory(const char* when) {
            (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
 }
 
-// ---------------------------------------------------------------- [1/5] SPI bus for the SD card
-// The SD card is on HSPI (SPI2_HOST) together with LoRa; the E-Ink has its own VSPI bus.
+// ---------------------------------------------------------------- [1/5] SPI bus
+// The SD card and the E-Ink share HSPI (SPI2_HOST); LoRa has its own VSPI bus.
 static bool initSpiBus() {
-  ESP_LOGI(TAG, "[1/5] SPI bus HSPI (SPI2_HOST): MOSI %d, MISO %d, SCK %d ...", PIN_HSPI_MOSI, PIN_HSPI_MISO,
-           PIN_HSPI_SCK);
+  ESP_LOGI(TAG, "[1/5] SPI bus HSPI (SPI2_HOST) for SD + E-Ink: MOSI %d, MISO %d, SCK %d ...", PIN_HSPI_MOSI,
+           PIN_HSPI_MISO, PIN_HSPI_SCK);
   int64_t t0 = esp_timer_get_time();
 
-  // LoRa shares this bus: keep its CS high so it stays off the MISO line while the SD card talks.
+  // Keep the other chip selects HIGH so only the SD card listens while it is being set up.
   gpio_config_t cs = {};
-  cs.pin_bit_mask = 1ULL << PIN_LORA_CS;
+  cs.pin_bit_mask = (1ULL << PIN_EPD_CS) | (1ULL << PIN_LORA_CS);
   cs.mode = GPIO_MODE_OUTPUT;
   gpio_config(&cs);
+  gpio_set_level((gpio_num_t)PIN_EPD_CS, 1);
   gpio_set_level((gpio_num_t)PIN_LORA_CS, 1);
-  ESP_LOGI(TAG, "      LoRa CS (GPIO%d) held HIGH (deselected)", PIN_LORA_CS);
+  ESP_LOGI(TAG, "      E-Ink CS (GPIO%d) and LoRa CS (GPIO%d) held HIGH (deselected)", PIN_EPD_CS, PIN_LORA_CS);
 
   spi_bus_config_t bus = {};
   bus.mosi_io_num = PIN_HSPI_MOSI;
@@ -175,7 +176,7 @@ static bool mountSdCard() {
                PIN_SD_CS, PIN_HSPI_SCK);
     else if (err == ESP_ERR_INVALID_RESPONSE || err == ESP_ERR_INVALID_CRC)
       ESP_LOGE(TAG, "      card answers with garbage: module VCC (5 V for modules with a regulator!), "
-                    "MISO %d <-> MOSI %d swapped?, LoRa disturbing the shared bus?",
+                    "MISO %d <-> MOSI %d swapped?, E-Ink disturbing the shared bus?",
                PIN_HSPI_MISO, PIN_HSPI_MOSI);
     else if (err == ESP_FAIL)
       ESP_LOGE(TAG, "      card answers but has no FAT filesystem: format it as FAT32");
@@ -207,8 +208,8 @@ static bool openMapFiles() {
 static bool initDisplay() {
   ESP_LOGI(TAG, "[4/5] display ...");
   int64_t t0 = esp_timer_get_time();
-  epd::Pins pins = {PIN_VSPI_SCK, PIN_VSPI_MOSI, PIN_EPD_CS, PIN_EPD_DC, PIN_EPD_RST, PIN_EPD_BUSY, SPI3_HOST};
-  esp_err_t err = display.begin(pins);   // sets up its own VSPI bus
+  epd::Pins pins = {PIN_HSPI_SCK, PIN_HSPI_MOSI, PIN_EPD_CS, PIN_EPD_DC, PIN_EPD_RST, PIN_EPD_BUSY, SPI2_HOST};
+  esp_err_t err = display.begin(pins);   // HSPI already set up for the SD card -> only adds the display
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "[4/5] display FAILED: %s", esp_err_to_name(err));
     return false;
