@@ -38,6 +38,7 @@
 #include "map_tiles.h"
 
 #include "pins.h"   // all pins: include/pins.h
+#include "sd_probe.h"
 
 // GPS is on UART0 (GPIO1/3) = the USB console, so it is off by default: the map uses POS_LAT/POS_LON.
 // To use it, turn the console off in menuconfig (see include/pins.h) and set USE_GPS 1.
@@ -166,6 +167,9 @@ static bool mountSdCard() {
   gpio_set_pull_mode((gpio_num_t)PIN_HSPI_MOSI, GPIO_PULLUP_ONLY);
   gpio_set_pull_mode((gpio_num_t)PIN_SD_CS, GPIO_PULLUP_ONLY);
   ESP_LOGI(TAG, "      internal pull-ups on MISO %d, MOSI %d, CS %d", PIN_HSPI_MISO, PIN_HSPI_MOSI, PIN_SD_CS);
+
+  // low-level check first: logs raw card answers and a VERDICT line
+  sdProbe(SPI2_HOST, PIN_HSPI_MISO, PIN_HSPI_MOSI, PIN_HSPI_SCK, PIN_SD_CS);
 
   sdmmc_card_t* card = nullptr;
   esp_err_t err = esp_vfs_fat_sdspi_mount(SD_MOUNT, &host, &slot, &mount, &card);
