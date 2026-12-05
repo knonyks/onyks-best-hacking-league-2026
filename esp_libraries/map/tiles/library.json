@@ -1,0 +1,10 @@
+{
+  "name": "onyks-map-tiles",
+  "version": "2.0.0",
+  "description": "Loads a 1-bit map image (terrain and/or roads from maps.py) for a given latitude/longitude from an SD card.",
+  "keywords": ["map", "e-paper", "sd", "gps", "tiles"],
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": { "srcDir": "src" }
+}

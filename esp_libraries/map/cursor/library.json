@@ -1,0 +1,10 @@
+{
+  "name": "onyks-map-cursor",
+  "version": "2.0.0",
+  "description": "Draws the position cursor and markers on a map image loaded by onyks-map-tiles.",
+  "keywords": ["map", "cursor", "gps", "e-paper"],
+  "license": "MIT",
+  "frameworks": "*",
+  "platforms": "*",
+  "build": { "srcDir": "src" }
+}

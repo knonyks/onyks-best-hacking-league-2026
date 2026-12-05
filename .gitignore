@@ -1,0 +1,5 @@
+*.osm.pbf
+*.venv
+*cache
+*sdcard
+*.png
