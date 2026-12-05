@@ -159,13 +159,24 @@ static bool mountSdCard() {
   mount.max_files = 4;
   mount.allocation_unit_size = 16 * 1024;
 
+  // SD cards need pull-ups on the data lines; enable the ESP32 internal ones (~45 kOhm) in case
+  // the module has none. External 10 kOhm pull-ups to 3.3 V are better if this is not enough.
+  gpio_set_pull_mode((gpio_num_t)PIN_HSPI_MISO, GPIO_PULLUP_ONLY);
+  gpio_set_pull_mode((gpio_num_t)PIN_HSPI_MOSI, GPIO_PULLUP_ONLY);
+  gpio_set_pull_mode((gpio_num_t)PIN_SD_CS, GPIO_PULLUP_ONLY);
+  ESP_LOGI(TAG, "      internal pull-ups on MISO %d, MOSI %d, CS %d", PIN_HSPI_MISO, PIN_HSPI_MOSI, PIN_SD_CS);
+
   sdmmc_card_t* card = nullptr;
   esp_err_t err = esp_vfs_fat_sdspi_mount(SD_MOUNT, &host, &slot, &mount, &card);
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "[2/5] SD card FAILED after %d ms: %s", msSince(t0), esp_err_to_name(err));
-    if (err == ESP_ERR_TIMEOUT || err == ESP_ERR_INVALID_RESPONSE || err == ESP_ERR_INVALID_CRC)
-      ESP_LOGE(TAG, "      card not answering: wiring (SCK %d, MOSI %d, MISO %d, CS %d), power, or SD_FREQ_KHZ 4000",
-               PIN_HSPI_SCK, PIN_HSPI_MOSI, PIN_HSPI_MISO, PIN_SD_CS);
+    if (err == ESP_ERR_TIMEOUT)
+      ESP_LOGE(TAG, "      card does not answer at all: CS %d / SCK %d wiring, card inserted, module power",
+               PIN_SD_CS, PIN_HSPI_SCK);
+    else if (err == ESP_ERR_INVALID_RESPONSE || err == ESP_ERR_INVALID_CRC)
+      ESP_LOGE(TAG, "      card answers with garbage: module VCC (5 V for modules with a regulator!), "
+                    "MISO %d <-> MOSI %d swapped?, LoRa disturbing the shared bus?",
+               PIN_HSPI_MISO, PIN_HSPI_MOSI);
     else if (err == ESP_FAIL)
       ESP_LOGE(TAG, "      card answers but has no FAT filesystem: format it as FAT32");
     return false;
