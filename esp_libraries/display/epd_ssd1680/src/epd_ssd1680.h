@@ -33,7 +33,8 @@ struct Pins {
   int dc;
   int rst;
   int busy;
-  spi_host_device_t host;   // e.g. SPI3_HOST (must differ from the SD card bus)
+  spi_host_device_t host;   // SPI2_HOST or SPI3_HOST; may be shared with the SD card
+                            // (if the bus is already initialized, begin() just adds the display)
 };
 
 class Ssd1680 {

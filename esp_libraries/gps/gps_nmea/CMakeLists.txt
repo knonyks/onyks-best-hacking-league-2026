@@ -2,4 +2,4 @@
 # PlatformIO uses library.json instead.
 idf_component_register(SRCS "src/gps_nmea.cpp"
                        INCLUDE_DIRS "src"
-                       REQUIRES driver)
+                       REQUIRES esp_driver_uart)

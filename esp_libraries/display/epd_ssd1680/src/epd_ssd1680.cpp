@@ -35,6 +35,7 @@ esp_err_t Ssd1680::begin(const Pins& pins, bool rotate180) {
   bus.quadhd_io_num = -1;
   bus.max_transfer_sz = CHUNK;
   esp_err_t err = spi_bus_initialize(pins.host, &bus, SPI_DMA_CH_AUTO);
+  if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;   // bus already set up (shared, e.g. with the SD card)
   if (err != ESP_OK) return err;
 
   spi_device_interface_config_t dev = {};
