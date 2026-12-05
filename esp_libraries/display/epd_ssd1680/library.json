@@ -1,0 +1,9 @@
+{
+  "name": "onyks-epd-ssd1680",
+  "version": "1.0.0",
+  "description": "ESP-IDF driver for a 2.9 inch 296x128 black/white E-Paper with the SSD1680 controller.",
+  "license": "MIT",
+  "frameworks": "espidf",
+  "platforms": "espressif32",
+  "build": { "srcDir": "src", "includeDir": "src" }
+}

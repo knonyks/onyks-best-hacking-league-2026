@@ -1,20 +1,19 @@
-// BhlMapTiles - loads a map image (terrain and/or roads) for a given latitude/longitude
-// from the files made by maps.py (terrain_z14.bin, roads_z14.bin) on an SD card.
+// map_tiles - loads a map image (terrain and/or roads) for a given latitude/longitude
+// from the files made by maps.py (terrain_z14.bin, roads_z14.bin).
 //
-//   bhlmap::MapImage map(296, 128);
-//   map.begin(SD);                        // opens /terrain_z14.bin and /roads_z14.bin
-//   map.setLayers(bhlmap::TERRAIN | bhlmap::ROADS);
-//   map.load(52.2297, 21.0122);           // image with this point in the middle
-//   display.drawBitmap(0, 0, map.buffer(), map.width(), map.height(), GxEPD_BLACK);
+// Files are read with fopen(), so on ESP-IDF mount the SD card first (esp_vfs_fat_sdspi_mount)
+// and pass full paths, e.g. "/sdcard/terrain_z14.bin". Needs long file names in FATFS
+// (CONFIG_FATFS_LFN_HEAP=y).
 //
-// Image format = Adafruit GFX drawBitmap(): row by row, MSB = leftmost pixel, bit 1 = black.
+//   bhlmap::MapImage mapImage(296, 128);
+//   mapImage.begin("/sdcard/terrain_z14.bin", "/sdcard/roads_z14.bin");
+//   mapImage.setLayers(bhlmap::TERRAIN | bhlmap::ROADS);
+//   mapImage.load(52.2297, 21.0122);      // image with this point in the middle
+//   // mapImage.buffer(): 1 bit per pixel, row by row, MSB = leftmost pixel, bit 1 = black
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
-
-#ifdef ARDUINO
-#include <FS.h>
-#endif
+#include <stdio.h>
 
 namespace bhlmap {
 
@@ -41,8 +40,7 @@ enum class Status : uint8_t {
 const char* statusText(Status s);
 inline bool isError(Status s) { return s > Status::OutOfRange; }
 
-// Random-access data source. On Arduino a file from SD/LittleFS is used automatically;
-// implement this for other storage (or for tests on a PC).
+// Random-access data source (implement it for other storage than files).
 class Source {
  public:
   virtual ~Source() {}
@@ -50,31 +48,30 @@ class Source {
   virtual size_t read(uint8_t* buf, size_t len) = 0;
 };
 
-#ifdef ARDUINO
+// File source (fopen/fseek/fread) - SD card via VFS on ESP-IDF, or a normal file on a PC.
 class FileSource : public Source {
  public:
-  bool open(fs::FS& fs, const char* path) {
-    file_ = fs.open(path, "r");
-    return (bool)file_;
+  ~FileSource() { close(); }
+  bool open(const char* path) {
+    close();
+    f_ = fopen(path, "rb");
+    return f_ != nullptr;
   }
   void close() {
-    if (file_) file_.close();
+    if (f_) fclose(f_);
+    f_ = nullptr;
   }
-  bool seek(uint32_t pos) override { return file_.seek(pos); }
-  size_t read(uint8_t* buf, size_t len) override { return file_.read(buf, len); }
+  bool seek(uint32_t pos) override { return f_ && fseek(f_, (long)pos, SEEK_SET) == 0; }
+  size_t read(uint8_t* buf, size_t len) override { return f_ ? fread(buf, 1, len, f_) : 0; }
 
  private:
-  fs::File file_;
+  FILE* f_ = nullptr;
 };
-#endif
 
 // One .bin file. Used inside MapImage; use it directly only for custom rendering.
 class Layer {
  public:
   ~Layer();
-#ifdef ARDUINO
-  Status open(fs::FS& fs, const char* path);
-#endif
   Status open(Source& src);
   void close();
 
@@ -86,10 +83,6 @@ class Layer {
 
  private:
   Source* src_ = nullptr;
-#ifdef ARDUINO
-  FileSource own_;
-  bool ownOpen_ = false;
-#endif
   uint8_t zoom_ = 0, flags_ = 0;
   uint32_t x0_ = 0, y0_ = 0, nx_ = 0, ny_ = 0;
   uint8_t* packed_ = nullptr;
@@ -110,13 +103,11 @@ class MapImage {
   MapImage(uint16_t width, uint16_t height);
   ~MapImage();
 
-#ifdef ARDUINO
-  // Opens the map files (a missing file just disables that layer).
+  // Opens the map files (nullptr or a missing file just disables that layer).
   // Returns Ok if at least one layer was opened.
-  Status begin(fs::FS& fs, const char* terrainPath = "/terrain_z14.bin",
-               const char* roadsPath = "/roads_z14.bin");
-#endif
-  Status begin(Source* terrain, Source* roads);   // nullptr = no such layer
+  Status begin(const char* terrainPath, const char* roadsPath);
+  // The same with your own data sources (nullptr = no such layer).
+  Status begin(Source* terrain, Source* roads);
 
   void setLayers(uint8_t mask) { mask_ = mask; }  // TERRAIN, ROADS or TERRAIN | ROADS
   uint8_t layers() const { return mask_; }
@@ -142,19 +133,21 @@ class MapImage {
   void toScreenF(double lat, double lon, double& x, double& y) const;    // exact, may be off-screen
   void toLatLon(int16_t x, int16_t y, double& lat, double& lon) const;
 
-  // Direct drawing into the image (used by BhlMapCursor).
+  // Direct drawing into the image (used by map_cursor).
   void clear();
   void setPixel(int16_t x, int16_t y, bool black);
   bool getPixel(int16_t x, int16_t y) const;
 
  private:
   bool allocate();
+  Status finishBegin();
   void blit(const uint8_t* tile, int32_t tileX, int32_t tileY);
   static int index(uint8_t layer) { return layer == ROADS ? 1 : 0; }
 
   uint16_t w_, h_, stride_;
   uint8_t* frame_ = nullptr;
   uint8_t* tile_ = nullptr;
+  FileSource files_[2];
   Layer layer_[2];          // [0] terrain, [1] roads
   Status layerStatus_[2] = {Status::NotOpen, Status::NotOpen};
   uint8_t mask_ = ALL_LAYERS;

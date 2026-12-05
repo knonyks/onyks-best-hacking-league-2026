@@ -38,16 +38,6 @@ Layer::~Layer() {
   close();
 }
 
-#ifdef ARDUINO
-Status Layer::open(fs::FS& fs, const char* path) {
-  close();
-  if (!own_.open(fs, path)) return Status::IoError;
-  ownOpen_ = true;
-  Status st = open(own_);
-  if (st != Status::Ok) close();
-  return st;
-}
-#endif
 
 Status Layer::open(Source& src) {
   uint8_t h[HEADER_SIZE];
@@ -69,12 +59,6 @@ Status Layer::open(Source& src) {
 
 void Layer::close() {
   src_ = nullptr;
-#ifdef ARDUINO
-  if (ownOpen_) {
-    own_.close();
-    ownOpen_ = false;
-  }
-#endif
   free(packed_);
   packed_ = nullptr;
 }
@@ -153,21 +137,35 @@ bool MapImage::allocate() {
   return true;
 }
 
-#ifdef ARDUINO
-Status MapImage::begin(fs::FS& fs, const char* terrainPath, const char* roadsPath) {
+Status MapImage::begin(const char* terrainPath, const char* roadsPath) {
   if (!allocate()) return Status::NoMemory;
-  layerStatus_[0] = terrainPath ? layer_[0].open(fs, terrainPath) : Status::NotOpen;
-  layerStatus_[1] = roadsPath ? layer_[1].open(fs, roadsPath) : Status::NotOpen;
-  return begin(nullptr, nullptr);   // checks the result (sources already open)
+  const char* paths[2] = {terrainPath, roadsPath};
+  for (int i = 0; i < 2; i++) {
+    layer_[i].close();
+    files_[i].close();
+    layerStatus_[i] = Status::NotOpen;
+    if (!paths[i]) continue;
+    if (!files_[i].open(paths[i])) {
+      layerStatus_[i] = Status::IoError;
+      continue;
+    }
+    layerStatus_[i] = layer_[i].open(files_[i]);
+    if (layerStatus_[i] != Status::Ok) files_[i].close();
+  }
+  return finishBegin();
 }
-#endif
 
 Status MapImage::begin(Source* terrain, Source* roads) {
   if (!allocate()) return Status::NoMemory;
   Source* src[2] = {terrain, roads};
-  for (int i = 0; i < 2; i++)
-    if (src[i]) layerStatus_[i] = layer_[i].open(*src[i]);
+  for (int i = 0; i < 2; i++) {
+    layer_[i].close();
+    layerStatus_[i] = src[i] ? layer_[i].open(*src[i]) : Status::NotOpen;
+  }
+  return finishBegin();
+}
 
+Status MapImage::finishBegin() {
   bool any = false;
   zoom_ = 0;
   for (int i = 0; i < 2; i++) {

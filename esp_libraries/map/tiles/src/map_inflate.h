@@ -1,4 +1,4 @@
-// BhlInflate - small zlib (RFC 1950/1951) decoder, no dynamic memory, ~1.5 KB of stack.
+// map_inflate - small zlib (RFC 1950/1951) decoder, no dynamic memory, ~1.5 KB of stack.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

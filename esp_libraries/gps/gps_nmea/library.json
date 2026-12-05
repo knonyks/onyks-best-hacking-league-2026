@@ -1,0 +1,9 @@
+{
+  "name": "onyks-gps-nmea",
+  "version": "1.0.0",
+  "description": "NMEA parser (RMC + GGA) and UART reader for GPS modules such as u-blox NEO-8M.",
+  "license": "MIT",
+  "frameworks": "espidf",
+  "platforms": "espressif32",
+  "build": { "srcDir": "src", "includeDir": "src" }
+}

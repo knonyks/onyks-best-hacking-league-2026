@@ -1,5 +1,5 @@
-// BhlMapCursor - draws the position cursor (and other markers) on an image
-// loaded by BhlMapTiles, for a given latitude/longitude.
+// map_cursor - draws the position cursor (and other markers) on an image
+// loaded by map_tiles, for a given latitude/longitude.
 //
 //   bhlmap::MapCursor cursor(map);           // map = bhlmap::MapImage
 //   map.load(lat, lon);
@@ -11,7 +11,7 @@
 // Everything is drawn black with a white outline, so it stays visible on top of the map.
 // A point outside the screen is shown as a small arrow at the edge, pointing towards it.
 #pragma once
-#include <map_tiles.h>
+#include "map_tiles.h"
 
 namespace bhlmap {
 
@@ -52,6 +52,11 @@ class MapCursor {
   void fillCircle(int16_t cx, int16_t cy, int16_t r, bool black);
   void fillRect(int16_t x, int16_t y, int16_t w, int16_t h, bool black);
   void fillTriangle(float x0, float y0, float x1, float y1, float x2, float y2, bool black);
+
+  // Text with the built-in 5x7 font (digits, space . - : / m k and capital letters A-Z),
+  // black on a white box. scale = 1, 2, ... Returns the width in pixels.
+  int16_t text(int16_t x, int16_t y, const char* str, uint8_t scale = 1);
+  static int16_t textWidth(const char* str, uint8_t scale = 1);
 
  private:
   void arrowShape(float cx, float cy, float r, float angleDeg, bool black);
