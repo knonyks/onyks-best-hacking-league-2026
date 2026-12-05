@@ -5,6 +5,7 @@
 #include "driver/gpio.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -16,6 +17,8 @@ static const int CHUNK = 4000;   // max bytes per SPI transaction
 esp_err_t Ssd1680::begin(const Pins& pins, bool rotate180) {
   pins_ = pins;
   rotate180_ = rotate180;
+  ESP_LOGI(TAG, "init: SPI host %d, SCK %d, MOSI %d, CS %d, DC %d, RST %d, BUSY %d", (int)pins.host, pins.sck,
+           pins.mosi, pins.cs, pins.dc, pins.rst, pins.busy);
 
   gpio_config_t out = {};
   out.pin_bit_mask = (1ULL << pins.dc) | (1ULL << pins.rst);
@@ -35,8 +38,14 @@ esp_err_t Ssd1680::begin(const Pins& pins, bool rotate180) {
   bus.quadhd_io_num = -1;
   bus.max_transfer_sz = CHUNK;
   esp_err_t err = spi_bus_initialize(pins.host, &bus, SPI_DMA_CH_AUTO);
-  if (err == ESP_ERR_INVALID_STATE) err = ESP_OK;   // bus already set up (shared, e.g. with the SD card)
-  if (err != ESP_OK) return err;
+  if (err == ESP_ERR_INVALID_STATE) {               // bus already set up (shared, e.g. with the SD card)
+    ESP_LOGI(TAG, "SPI bus already initialized - sharing it");
+    err = ESP_OK;
+  }
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "spi_bus_initialize failed: %s", esp_err_to_name(err));
+    return err;
+  }
 
   spi_device_interface_config_t dev = {};
   dev.clock_speed_hz = 4 * 1000 * 1000;
@@ -45,10 +54,18 @@ esp_err_t Ssd1680::begin(const Pins& pins, bool rotate180) {
   dev.queue_size = 1;
   dev.flags = SPI_DEVICE_HALFDUPLEX;
   err = spi_bus_add_device(pins.host, &dev, &spi_);
-  if (err != ESP_OK) return err;
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "spi_bus_add_device failed: %s", esp_err_to_name(err));
+    return err;
+  }
 
   panel_ = (uint8_t*)heap_caps_malloc(PANEL_BYTES, MALLOC_CAP_DMA);
-  return panel_ ? ESP_OK : ESP_ERR_NO_MEM;
+  if (!panel_) {
+    ESP_LOGE(TAG, "out of DMA memory for the panel buffer (%d B)", PANEL_BYTES);
+    return ESP_ERR_NO_MEM;
+  }
+  ESP_LOGI(TAG, "init OK, BUSY pin is now %d (0 = idle)", gpio_get_level((gpio_num_t)pins.busy));
+  return ESP_OK;
 }
 
 void Ssd1680::reset() {
@@ -66,10 +83,12 @@ esp_err_t Ssd1680::waitBusy(int timeoutMs) {
     vTaskDelay(pdMS_TO_TICKS(10));
     waited += 10;
     if (waited > timeoutMs) {
-      ESP_LOGE(TAG, "BUSY timeout - check the BUSY/RST wiring");
+      ESP_LOGE(TAG, "BUSY stuck high for %d ms - check BUSY/RST wiring and 3.3 V power of the display",
+               timeoutMs);
       return ESP_ERR_TIMEOUT;
     }
   }
+  ESP_LOGD(TAG, "BUSY released after %d ms", waited);
   return ESP_OK;
 }
 
@@ -96,9 +115,15 @@ void Ssd1680::data(const uint8_t* buf, int len) {
 
 esp_err_t Ssd1680::initPanel() {
   reset();
-  if (waitBusy(1000) != ESP_OK) return ESP_ERR_TIMEOUT;
+  if (waitBusy(1000) != ESP_OK) {
+    ESP_LOGE(TAG, "panel not responding after hardware reset");
+    return ESP_ERR_TIMEOUT;
+  }
   command(0x12);                                   // software reset
-  if (waitBusy(1000) != ESP_OK) return ESP_ERR_TIMEOUT;
+  if (waitBusy(1000) != ESP_OK) {
+    ESP_LOGE(TAG, "panel not responding after software reset (0x12)");
+    return ESP_ERR_TIMEOUT;
+  }
 
   command(0x01);                                   // driver output control: 296 gate lines
   data1(0x27); data1(0x01); data1(0x00);
@@ -122,11 +147,16 @@ esp_err_t Ssd1680::initPanel() {
 }
 
 esp_err_t Ssd1680::show(const uint8_t* image) {
-  if (!spi_ || !panel_) return ESP_ERR_INVALID_STATE;
+  if (!spi_ || !panel_) {
+    ESP_LOGE(TAG, "show() before a successful begin()");
+    return ESP_ERR_INVALID_STATE;
+  }
+  int64_t t0 = esp_timer_get_time();
   landscapeToPanel(image, panel_, rotate180_);
 
   esp_err_t err = initPanel();                     // the panel sleeps between refreshes
   if (err != ESP_OK) return err;
+  ESP_LOGI(TAG, "panel initialized, sending image (%d B x 2)", PANEL_BYTES);
 
   command(0x24);                                   // black/white RAM
   data(panel_, PANEL_BYTES);
@@ -138,7 +168,16 @@ esp_err_t Ssd1680::show(const uint8_t* image) {
   command(0x22);                                   // full update with the built-in waveform
   data1(0xF7);
   command(0x20);
+  int64_t t1 = esp_timer_get_time();
   err = waitBusy(10000);
+  int64_t t2 = esp_timer_get_time();
+  if (err == ESP_OK)
+    ESP_LOGI(TAG, "refresh done: transfer %d ms, refresh %d ms", (int)((t1 - t0) / 1000), (int)((t2 - t1) / 1000));
+  else
+    ESP_LOGE(TAG, "refresh did not finish (BUSY timeout)");
+  if (err == ESP_OK && (t2 - t1) < 200000)
+    ESP_LOGW(TAG, "refresh took only %d ms - a real refresh takes ~2-3 s; is BUSY connected?",
+             (int)((t2 - t1) / 1000));
 
   command(0x10);                                   // deep sleep (woken by reset next time)
   data1(0x01);

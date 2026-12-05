@@ -12,7 +12,8 @@
 | GPIO13 | LoRa & SIM | MOSI (HSPI) |
 | GPIO12 | LoRa & SIM | MISO (HSPI) |
 | GPIO14 | LoRa & SIM | SCK (HSPI) |
-| GPIO15 | LoRa & SIM | CS (HSPI) |
+| GPIO4 | LoRa  | CS (HSPI) |
+| GPIO15 | SIM | CS (HSPI) |
 | GPIO21 | Accel & Gyro | SDA |
 | GPIO22 | Accel & Gyro | SCL |
 | GPIO1 | GPS | TX | 

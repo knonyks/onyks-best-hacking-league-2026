@@ -25,6 +25,7 @@ bool coord(const char* val, const char* hemi, double& out) {
 }  // namespace
 
 bool Parser::feed(char c, Fix& fix) {
+  fix.bytes++;
   if (c == '$') {
     inSentence_ = true;
     len_ = 0;
@@ -47,10 +48,17 @@ bool Parser::feed(char c, Fix& fix) {
 bool Parser::parse(Fix& fix) {
   // checksum: XOR of everything between '$' and '*'
   char* star = strchr(buf_, '*');
-  if (!star || hexValue(star[1]) < 0 || hexValue(star[2]) < 0) return false;
+  if (!star || hexValue(star[1]) < 0 || hexValue(star[2]) < 0) {
+    fix.checksumErrors++;
+    return false;
+  }
   uint8_t sum = 0;
   for (char* p = buf_; p < star; p++) sum ^= (uint8_t)*p;
-  if (sum != (uint8_t)(hexValue(star[1]) * 16 + hexValue(star[2]))) return false;
+  if (sum != (uint8_t)(hexValue(star[1]) * 16 + hexValue(star[2]))) {
+    fix.checksumErrors++;
+    return false;
+  }
+  fix.sentences++;
   *star = 0;
 
   // split into fields (empty fields kept)
@@ -92,10 +100,15 @@ bool Parser::parse(Fix& fix) {
 }  // namespace gps
 
 #ifdef ESP_PLATFORM
+#include "esp_log.h"
+
 namespace gps {
+
+static const char* TAG = "gps";
 
 esp_err_t Uart::begin(uart_port_t port, int rxPin, int txPin, int baud) {
   port_ = port;
+  ESP_LOGI(TAG, "UART%d: RX %d (from GPS TX), TX %d (to GPS RX), %d baud", (int)port, rxPin, txPin, baud);
   uart_config_t cfg = {};
   cfg.baud_rate = baud;
   cfg.data_bits = UART_DATA_8_BITS;
@@ -104,10 +117,14 @@ esp_err_t Uart::begin(uart_port_t port, int rxPin, int txPin, int baud) {
   cfg.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
   cfg.source_clk = UART_SCLK_DEFAULT;
   esp_err_t err = uart_driver_install(port, 2048, 0, 0, nullptr, 0);
-  if (err != ESP_OK) return err;
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "uart_driver_install failed: %s", esp_err_to_name(err));
+    return err;
+  }
   err = uart_param_config(port, &cfg);
-  if (err != ESP_OK) return err;
-  return uart_set_pin(port, txPin, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  if (err == ESP_OK) err = uart_set_pin(port, txPin, rxPin, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+  if (err != ESP_OK) ESP_LOGE(TAG, "UART config failed: %s", esp_err_to_name(err));
+  return err;
 }
 
 bool Uart::poll(Fix& fix) {

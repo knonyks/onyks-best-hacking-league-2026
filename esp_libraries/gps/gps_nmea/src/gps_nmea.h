@@ -24,6 +24,10 @@ struct Fix {
   float courseDeg = -1;        // direction of travel, -1 = unknown
   int satellites = 0;          // from GGA
   uint32_t updates = 0;        // number of valid RMC sentences so far
+  // diagnostics
+  uint32_t bytes = 0;          // characters received from the module
+  uint32_t sentences = 0;      // NMEA sentences with a correct checksum
+  uint32_t checksumErrors = 0; // damaged sentences (wrong baud rate, noise ...)
 };
 
 // Feed characters one by one; returns true when a sentence updated the fix.
