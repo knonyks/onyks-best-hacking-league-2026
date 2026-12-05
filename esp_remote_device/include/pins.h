@@ -10,13 +10,15 @@
 #define PIN_EPD_DC 33    // Data / Command
 #define PIN_EPD_RST 32   // Reset
 #define PIN_EPD_BUSY 34  // input-only pin - OK for BUSY
-#define PIN_SD_CS 4      // NOT IN THE README YET - SD card CS on the same VSPI bus; change if wired elsewhere
+#define PIN_SD_CS 16     // NOT IN THE README YET - SD card CS on the same VSPI bus (GPIO4 is now LoRa CS);
+                         // GPIO16/17 are free on ESP32-WROOM; change if wired elsewhere and add it to the README
 
 // ---------------------------------------------------------------- HSPI (SPI2_HOST): LoRa & SIM
 #define PIN_HSPI_MOSI 13
 #define PIN_HSPI_MISO 12 // strapping pin! must be LOW at boot, otherwise the ESP32 won't start
 #define PIN_HSPI_SCK 14
-#define PIN_LORA_CS 15
+#define PIN_LORA_CS 4
+#define PIN_SIM_CS 15    // strapping pin (boot log on/off) - fine as CS
 
 // ---------------------------------------------------------------- I2C: accelerometer & gyro
 #define PIN_I2C_SDA 21
