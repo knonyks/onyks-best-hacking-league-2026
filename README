@@ -93,4 +93,30 @@ Kafelki opcji (obrót = wybór, klik = OK, przytrzymanie = zamknij, przycisk 1 =
   2 = start z pierwszego prawdziwego fixa, dalej symulacja): kafelek GPS ON zamiast UART uruchamia
   sztuczną pozycję – start w `POS_LAT/POS_LON`, co `SIM_GPS_PERIOD_MS` (3 s) przesunięcie o `SIM_GPS_STEP_M`
   (30 m) w kierunku `SIM_GPS_HEADING` (315° = w stronę celu), opcjonalnie skręt `SIM_GPS_TURN_DEG`.
-  Do prawdziwego GPS ustaw `SIM_GPS 0`.
+  Domyślnie `SIM_GPS 0` (prawdziwy GPS), a GPS jest włączony od startu (`GPS_ON_AT_START 1`).
+- **Źródło pozycji** (kolejność): GPS → trilateracja LoRa (≥ 3 bunkry) → ostatnia pewna pozycja.
+  Fix GPS wygasa po `GPS_FIX_TIMEOUT_MS` (5 s) bez ważnej ramki RMC (moduł milczy / zagłuszony).
+- **Zakłócanie / fałszowanie GPS**: fix GPS jest uznawany za niepewny (`GPS ZAKLOCONY` na mapie i kafelku GPS,
+  w logu `GPS SUSPECTED`), gdy:
+  - różni się od pozycji z trilateracji LoRa o więcej niż `GPS_LORA_MAX_DIFF_M` (300 m), albo
+  - pozycja „skoczyła” szybciej niż `GPS_MAX_SPEED_MS` (70 m/s) – wtedy przez `GPS_SUSPECT_HOLD_MS` (30 s).
+
+  Niepewny GPS nie daje pozycji ani strzałki kierunku – mapa używa LoRa. Zagłuszanie (brak fixa) obsługuje
+  zwykły powrót do LoRa; napis `GPS UTRACONY` = był fix i zniknął. Log co 10 s: satelity, jakość GGA, HDOP.
+
+## System: nadajniki (bunkry) + odbiornik
+
+| Folder | Urządzenie |
+|---|---|
+| `esp_remote_device` | odbiornik użytkownika: e-ink, mapa, GPS, LoRa RX |
+| `esp_bunker_beacon` | nadajnik bunkra: LoRa TX – ID, pozycja, zagrożenia (opis w `esp_bunker_beacon/README.md`) |
+
+Wspólny protokół i radio: `esp_libraries/lora/bunker_lora`.
+
+Uruchomienie:
+1. Wgraj `esp_bunker_beacon` na 3+ płytki i w monitorze każdej ustaw **inne** `id` i jej `pos`
+   (do trilateracji bunkry nie mogą stać w jednej linii).
+2. Wgraj `esp_remote_device`. W logu: `LoRa: bunker N (...) RSSI ... -> ~X m`; na mapie kwadraty `B1`, `B2`...
+   i krzyżyki zagrożeń, przy ≥ 3 bunkrach `LORA: POZYCJA Z 3`.
+3. Kalibracja: stań 1 m od bunkra, odczytaj RSSI z logu → `LORA_RSSI_AT_1M`; potem w znanej odległości
+   (np. 50 m) dobierz `LORA_PATH_LOSS_N`, aż szacowana odległość z logu się zgadza.

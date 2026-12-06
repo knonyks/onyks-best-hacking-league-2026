@@ -55,17 +55,46 @@ void App::request(Refresh r) {
   if ((uint8_t)r > (uint8_t)pending_) pending_ = r;
 }
 
+double App::gpsLoraDiffM() const {
+  if (!(gpsOn_ && gps_.fix && loraPos_.valid)) return -1;
+  return bhlmap::geo::distance(gps_.lat, gps_.lon, loraPos_.lat, loraPos_.lon);
+}
+
+bool App::gpsSuspect() const {
+  if (!(gpsOn_ && gps_.fix)) return false;
+  if (jumpUntilMs_ && (int32_t)(nowMs_ - jumpUntilMs_) < 0) return true;   // recent impossible jump
+  double d = gpsLoraDiffM();
+  return d >= 0 && d > cfg_.gpsLoraMaxDiffM;   // GPS and the bunkers disagree
+}
+
+PosSource App::positionSource() const {
+  if (gpsUsable()) return PosSource::Gps;
+  if (loraPos_.valid) return PosSource::Lora;
+  return PosSource::Last;
+}
+
 void App::myPosition(double& lat, double& lon) const {
-  if (gpsOn_ && gps_.fix) {   // 1) GPS
-    lat = gps_.lat;
-    lon = gps_.lon;
-  } else if (loraPos_.valid) {   // 2) LoRa bunkers (trilateration)
-    lat = loraPos_.lat;
-    lon = loraPos_.lon;
-  } else {   // 3) last known / start position
-    lat = lastLat_;
-    lon = lastLon_;
+  switch (positionSource()) {
+    case PosSource::Gps:   // 1) GPS (fix, not suspected of jamming / spoofing)
+      lat = gps_.lat;
+      lon = gps_.lon;
+      break;
+    case PosSource::Lora:   // 2) LoRa bunkers (RSSI trilateration)
+      lat = loraPos_.lat;
+      lon = loraPos_.lon;
+      break;
+    case PosSource::Last:   // 3) last trusted / start position
+      lat = lastLat_;
+      lon = lastLon_;
+      break;
   }
+}
+
+void App::noteSuspect() {
+  bool s = gpsSuspect();
+  if (s == lastSuspect_) return;
+  lastSuspect_ = s;
+  if (screen_ == Screen::Menu || isMap()) request(Refresh::Partial);   // status text / position source changed
 }
 
 void App::centreOnMe() { myPosition(viewLat_, viewLon_); }
@@ -205,7 +234,10 @@ void App::onKey(Key k, uint32_t nowMs) {
           case 2: open(Screen::Tetris); break;
           case 3:
             gpsOn_ = !gpsOn_;
-            if (!gpsOn_) gps_ = GpsState();
+            gps_ = GpsState();   // new session: no fix, no jump history
+            everFix_ = hasPrevFix_ = false;
+            jumpUntilMs_ = 0;
+            lastSuspect_ = false;
             request(Refresh::Partial);
             break;
           case 4:
@@ -263,6 +295,8 @@ void App::onKey(Key k, uint32_t nowMs) {
 }
 
 void App::tick(uint32_t nowMs) {
+  nowMs_ = nowMs;
+  noteSuspect();   // the jump hold time may have run out
   if (isMap() && panAt_ && nowMs - panAt_ >= cfg_.panSettleMs) {
     panAt_ = 0;
     request(Refresh::Partial);
@@ -274,14 +308,32 @@ void App::tick(uint32_t nowMs) {
 }
 
 void App::setGps(const GpsState& gps, uint32_t nowMs) {
-  (void)nowMs;
+  nowMs_ = nowMs;
   if (!gpsOn_) return;   // ignore data after the GPS was switched off
   bool hadFix = gps_.fix;
-  gps_ = gps;
   if (gps.fix) {
+    // jump check: a person (or a car) cannot move faster than gpsMaxSpeedMs - a sudden jump of the
+    // GPS position is a sign of spoofing (or of a module recovering from jamming)
+    if (hasPrevFix_) {
+      double dt = (nowMs - prevFixMs_) / 1000.0;
+      double d = bhlmap::geo::distance(gps.lat, gps.lon, prevFixLat_, prevFixLon_);
+      if (d > 50.0 && d > cfg_.gpsMaxSpeedMs * (dt > 1.0 ? dt : 1.0)) {
+        jumpUntilMs_ = nowMs + cfg_.gpsSuspectHoldMs;
+        if (!jumpUntilMs_) jumpUntilMs_ = 1;
+      }
+    }
+    hasPrevFix_ = true;
+    prevFixLat_ = gps.lat;
+    prevFixLon_ = gps.lon;
+    prevFixMs_ = nowMs;
+    everFix_ = true;
+  }
+  gps_ = gps;
+  if (gpsUsable()) {
     lastLat_ = gps.lat;
     lastLon_ = gps.lon;
   }
+  noteSuspect();
 
   if (screen_ == Screen::Menu) {
     if (gps.fix != hadFix) request(Refresh::Partial);   // GPS tile shows the fix state
@@ -289,7 +341,7 @@ void App::setGps(const GpsState& gps, uint32_t nowMs) {
   }
   if (!isMap() || !cfg_.mapOk || panAt_) return;
 
-  bool fix = gps.fix;
+  bool fix = gpsUsable();   // same meaning as drawnFix_ (a suspected fix is not drawn)
   float heading = fix && gps.headingDeg >= 0 ? gps.headingDeg : -1.0f;
   bool redraw = fix != drawnFix_ || (heading < 0) != (drawnHeadingDeg_ < 0) ||
                 (heading >= 0 && angleDiff(heading, drawnHeadingDeg_) > 30.0f);
@@ -314,14 +366,15 @@ void App::setLora(const bunker::Position& pos, int64_t nowUs) {
   bunker::Position old = loraPos_;
   loraPos_ = pos;
   loraNowUs_ = nowUs;
-  if (pos.valid && !(gpsOn_ && gps_.fix)) {   // LoRa is our position source now
+  if (pos.valid && !gpsUsable()) {   // LoRa is our position source now
     lastLat_ = pos.lat;
     lastLon_ = pos.lon;
   }
+  noteSuspect();   // GPS vs LoRa comparison may have changed
   if (!isMap() || !cfg_.mapOk || panAt_ || overlay_) return;
   int beacons = cfg_.lora ? cfg_.lora->activeCount(nowUs) : 0;
   bool redraw = beacons != drawnLoraBeacons_ || loraIncidents() != drawnLoraIncidents_ || pos.valid != drawnLoraValid_;
-  if (pos.valid && old.valid && !(gpsOn_ && gps_.fix)) {   // our LoRa position moved enough
+  if (pos.valid && old.valid && !gpsUsable()) {   // our LoRa position moved enough
     double mpp = bhlmap::geo::metersPerPixel(pos.lat, img_.zoom());
     if (bhlmap::geo::distance(pos.lat, pos.lon, drawnMeLat_, drawnMeLon_) / mpp >= cfg_.gpsRedrawPx) redraw = true;
   }
@@ -385,7 +438,9 @@ Refresh App::render() {
 
 void App::gpsStatusText(char* out, int size) const {
   if (!gpsOn_) snprintf(out, size, "GPS WYL");
+  else if (gps_.fix && gpsSuspect()) snprintf(out, size, "GPS ZAKLOCONY");
   else if (gps_.fix) snprintf(out, size, "GPS %d SAT", gps_.satellites);
+  else if (everFix_) snprintf(out, size, "GPS UTRACONY");
   else snprintf(out, size, "SZUKAM GPS");
 }
 
@@ -429,7 +484,9 @@ void App::drawMenu() {
       case 3:
         snprintf(title, sizeof(title), "GPS %s", gpsOn_ ? "ON" : "OFF");
         if (!gpsOn_) snprintf(sub, sizeof(sub), "WYLACZONY");
+        else if (gps_.fix && gpsSuspect()) snprintf(sub, sizeof(sub), "ZAKLOCONY");
         else if (gps_.fix) snprintf(sub, sizeof(sub), "FIX - %d SAT", gps_.satellites);
+        else if (everFix_) snprintf(sub, sizeof(sub), "UTRACONY");
         else snprintf(sub, sizeof(sub), "SZUKAM");
         break;
       default: snprintf(sub, sizeof(sub), "%s", ORIENT_NAME[orient_ & 3]); break;
@@ -559,7 +616,7 @@ void App::drawMap() {
   drawLora();
 
   // our position: arrow when the GPS knows the direction of travel, otherwise a dot
-  bool fix = gpsOn_ && gps_.fix;
+  bool fix = gpsUsable();   // a suspected GPS gives neither position nor direction
   float heading = fix && gps_.headingDeg >= 0 ? gps_.headingDeg : -1.0f;
   if (heading >= 0) lastHeading_ = heading;
   gfx_.draw(meLat, meLon, lastHeading_);   // arrow: direction of travel (north until it is known)
@@ -578,7 +635,8 @@ void App::drawMap() {
   gfx_.text(3, 36, "KLIK: OPCJE");
   if (cfg_.lora) {
     int n = cfg_.lora->activeCount(loraNowUs_);
-    if (loraPos_.valid && !fix) snprintf(line, sizeof(line), "LORA: POZYCJA (%d)", n);
+    // (the font has no brackets or '?': they would be blank)
+    if (loraPos_.valid && !fix) snprintf(line, sizeof(line), "LORA: POZYCJA Z %d", n);
     else snprintf(line, sizeof(line), "LORA: %d BUNKR%s", n, n == 1 ? "" : (n >= 2 && n <= 4) ? "Y" : "OW");
     gfx_.text(3, 47, line);
   }

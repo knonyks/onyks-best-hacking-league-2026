@@ -58,6 +58,13 @@
 #define GPS_POWER_SAVE 1         // u-blox Power Save Mode after the first fix (needs PIN_GPS_TX, see pins.h)
 #define GPS_SLEEP_WHEN_OFF 0     // 1 = module to backup mode when the GPS is switched off. Some modules wake up
                                  //     only after a power cycle - turn on once waking is confirmed to work.
+#define GPS_ON_AT_START 1        // GPS tile ON right after start-up (0 = switched on by hand in the menu)
+#define GPS_FIX_TIMEOUT_MS 5000  // no valid position for this long = fix lost (module silent / jammed)
+// Jamming / spoofing detection (see ui::Config): the GPS fix is distrusted and the position comes from
+// the LoRa bunkers when the two differ by more than this, or the GPS jumps faster than GPS_MAX_SPEED_MS.
+#define GPS_LORA_MAX_DIFF_M 300.0
+#define GPS_MAX_SPEED_MS 70.0    // ~250 km/h
+#define GPS_SUSPECT_HOLD_MS 30000
 #define POS_LAT 52.217107        // our position until the first GPS fix (Warsaw, Plac Politechniki)
 #define POS_LON 21.015304
 #define TARGET_LAT 52.2195       // navigation target (flag + compass + distance)
@@ -83,7 +90,7 @@
 //               every SIM_GPS_PERIOD_MS the position moves SIM_GPS_STEP_M metres from there
 // Movement: direction SIM_GPS_HEADING (0 = north, 90 = east), turning by SIM_GPS_TURN_DEG each step.
 // Switching the GPS tile off and on again in mode 2 takes a new real position.
-#define SIM_GPS 2
+#define SIM_GPS 0
 #define SIM_GPS_PERIOD_MS 5000
 #define SIM_GPS_STEP_M 30.0
 #define SIM_GPS_HEADING 315.0    // north-west
@@ -540,6 +547,10 @@ static void appTask(void*) {
   cfg.sdOk = sdOk;
   cfg.maxPartials = MAX_PARTIALS;
   cfg.lora = loraOk ? &loraTracker : nullptr;
+  cfg.gpsOnAtStart = GPS_ON_AT_START;
+  cfg.gpsLoraMaxDiffM = GPS_LORA_MAX_DIFF_M;
+  cfg.gpsMaxSpeedMs = GPS_MAX_SPEED_MS;
+  cfg.gpsSuspectHoldMs = GPS_SUSPECT_HOLD_MS;
 #if SIM_GPS
   cfg.gpsOnAtStart = true;   // simulated position runs from the start
   cfg.gpsRedrawPx = 1;       // redraw on every simulated step (every SIM_GPS_PERIOD_MS)
@@ -566,6 +577,9 @@ static void appTask(void*) {
 #endif
   uint32_t lastRefresh = nowMs();
   int64_t lastBeat = esp_timer_get_time();
+  uint32_t lastFixUpdates = 0, lastFixMs = 0;   // for GPS_FIX_TIMEOUT_MS
+  bool loggedSuspect = false;
+  ui::PosSource loggedSource = app.positionSource();
 
   while (true) {
     // 1) keys (all that are waiting, so a fast turn of the encoder gives one redraw)
@@ -625,7 +639,22 @@ static void appTask(void*) {
       if (simGps.seeded) fixChanged = simGps.update(nowMs(), fix) || fixChanged;
     }
 #endif
-    if (fixChanged) {
+    // The parser keeps the last position while no data comes: when the module goes silent (unplugged,
+    // or a jammer stops it from sending valid RMC) the fix would never end. Drop it after a timeout.
+#if SIM_GPS
+    bool simulating = simGps.running && simGps.seeded;   // the simulation makes its own steps
+#else
+    bool simulating = false;
+#endif
+    if (fix.updates != lastFixUpdates) {
+      lastFixUpdates = fix.updates;
+      lastFixMs = nowMs();
+    } else if (fix.valid && !simulating && nowMs() - lastFixMs > GPS_FIX_TIMEOUT_MS) {
+      fix.valid = false;
+      fixChanged = true;
+      ESP_LOGW(TAG, "GPS: no valid position for %d ms - fix lost", GPS_FIX_TIMEOUT_MS);
+    }
+    if (fixChanged && app.gpsEnabled()) {
       ui::GpsState g;
       g.enabled = true;
       g.fix = fix.valid;
@@ -633,6 +662,7 @@ static void appTask(void*) {
       g.lon = fix.lon;
       g.headingDeg = fix.valid && fix.speedKmh > 1.5f ? fix.courseDeg : -1.0f;   // arrow only when moving
       g.satellites = fix.satellites;
+      g.hdop = fix.hdop;
       app.setGps(g, nowMs());
     }
 
@@ -678,6 +708,24 @@ static void appTask(void*) {
 
     // 3) timers (Tetris gravity, map redraw after the encoder stops) and the screen
     app.tick(nowMs());
+
+    // GPS trust and position source: log every change (jamming / spoofing shows up here)
+    if (app.gpsSuspect() != loggedSuspect) {
+      loggedSuspect = app.gpsSuspect();
+      double d = app.gpsLoraDiffM();
+      if (loggedSuspect)
+        ESP_LOGW(TAG, "GPS SUSPECTED (jamming / spoofing?): %s - position from LoRa bunkers if available",
+                 d > GPS_LORA_MAX_DIFF_M ? "differs from LoRa trilateration" : "impossible jump");
+      else
+        ESP_LOGI(TAG, "GPS trusted again");
+      if (d >= 0) ESP_LOGW(TAG, "  GPS <-> LoRa: %.0f m (limit %.0f m), HDOP %.1f, %d sats", d, GPS_LORA_MAX_DIFF_M,
+                           fix.hdop, fix.satellites);
+    }
+    if (app.positionSource() != loggedSource) {
+      loggedSource = app.positionSource();
+      static const char* const SRC[] = {"GPS", "LoRa trilateration", "last known (no source)"};
+      ESP_LOGW(TAG, "position source: %s", SRC[(int)loggedSource]);
+    }
     ui::Refresh r = app.render();
     if (r != ui::Refresh::None) {
       refresh(r);
@@ -693,9 +741,10 @@ static void appTask(void*) {
                screenName(app.screen()), sdOk ? "OK" : "FAILED", mapOk ? "OK" : "FAILED",
                displayOk ? "OK" : "FAILED", (unsigned)esp_get_free_heap_size());
       if (gpsUart.running()) {
-        ESP_LOGI(TAG, "GPS: %u B, %u sentences, %u bad, fix %s %.6f %.6f, %d sats", (unsigned)fix.bytes,
-                 (unsigned)fix.sentences, (unsigned)fix.checksumErrors, fix.valid ? "YES" : "no", fix.lat, fix.lon,
-                 fix.satellites);
+        ESP_LOGI(TAG, "GPS: %u B, %u sentences, %u bad, fix %s %.6f %.6f, %d sats, quality %d, HDOP %.1f%s",
+                 (unsigned)fix.bytes, (unsigned)fix.sentences, (unsigned)fix.checksumErrors,
+                 fix.valid ? "YES" : "no", fix.lat, fix.lon, fix.satellites, fix.quality, fix.hdop,
+                 app.gpsSuspect() ? " - SUSPECTED" : "");
         if (fix.bytes == 0) ESP_LOGW(TAG, "no data from the GPS - check GPS TX -> ESP RX %d and power", PIN_GPS_RX);
         if (fix.bytes > 0 && fix.sentences == 0) {   // data, but not NMEA: show what arrives
           uint8_t d[32];

@@ -32,6 +32,8 @@ struct Fix {
   float speedKmh = 0;
   float courseDeg = -1;        // direction of travel, -1 = unknown
   int satellites = 0;          // from GGA
+  int quality = 0;             // GGA fix quality: 0 = none, 1 = GPS, 2 = DGPS, 6 = estimated (dead reckoning)
+  float hdop = 0;              // GGA horizontal dilution of precision (0 = unknown; < 2 good, > 5 poor)
   uint32_t updates = 0;        // number of valid RMC sentences so far
   // diagnostics
   uint32_t bytes = 0;          // characters received from the module

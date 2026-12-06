@@ -110,7 +110,8 @@ class Tracker {
   static int capacity() { return MAX_BEACONS; }
 
  private:
-  Beacon* find(uint8_t id);
+  // Slot of beacon id; a new one takes a free slot, or the oldest stale one when all are used.
+  Beacon* find(uint8_t id, int64_t nowUs);
   Beacon beacons_[MAX_BEACONS];
 };
 

@@ -50,7 +50,11 @@ struct GpsState {
   double lat = 0, lon = 0;
   float headingDeg = -1;     // direction of travel, -1 = unknown / not moving
   int satellites = 0;
+  float hdop = 0;            // 0 = unknown
 };
+
+// Where "my position" comes from (in order of preference).
+enum class PosSource : uint8_t { Gps, Lora, Last };
 
 struct Config {
   double homeLat = 0, homeLon = 0;       // our position until the first GPS fix
@@ -75,8 +79,15 @@ struct Config {
   uint8_t zooms[12] = {};
   int zoomCount = 0;
   bool (*setZoom)(void* ctx, uint8_t zoom) = nullptr;
-  uint8_t orientation = 0;               // start orientation (ORIENT_*, e.g. saved in NVS)   // true = files of that zoom are open
   void* zoomCtx = nullptr;
+  uint8_t orientation = 0;               // start orientation (ORIENT_*, e.g. saved in NVS)
+  // GPS jamming / spoofing detection. A GPS fix is not trusted (position from the LoRa bunkers instead) when:
+  //  - it differs from the LoRa trilateration by more than gpsLoraMaxDiffM (RSSI positions are rough:
+  //    keep this well above their error), or
+  //  - it jumped faster than gpsMaxSpeedMs between two fixes (then for gpsSuspectHoldMs).
+  double gpsLoraMaxDiffM = 300.0;
+  double gpsMaxSpeedMs = 70.0;
+  uint32_t gpsSuspectHoldMs = 30000;
 };
 
 class App {
@@ -98,6 +109,12 @@ class App {
   // the caller sets the panel: display.setPortrait(isPortrait(o)), display.setRotate180(isRotated180(o)).
   uint8_t orientation() const { return orient_; }
 
+  // GPS has a fix but it is not trusted (jump, or disagrees with the LoRa bunkers) - jamming / spoofing?
+  bool gpsSuspect() const;
+  // Distance GPS <-> LoRa position [m], -1 when one of them is missing.
+  double gpsLoraDiffM() const;
+  PosSource positionSource() const;
+
   // If something changed: draws the current screen into the image and says how to refresh it.
   Refresh render();
 
@@ -113,6 +130,8 @@ class App {
   void centreOnMe();
   void pan(int dx, int dy);
   bool tracking() const { return gpsOn_ || loraPos_.valid; }   // some source of our position
+  bool gpsUsable() const { return gpsOn_ && gps_.fix && !gpsSuspect(); }
+  void noteSuspect();   // redraw when the trust in the GPS changes
   void drawLora();
   int loraIncidents() const;
   void newGame(uint32_t nowMs);
@@ -157,6 +176,13 @@ class App {
   bool gpsOn_ = false;
   GpsState gps_;
   double lastLat_ = 0, lastLon_ = 0;     // last known position (home until the first fix)
+  bool everFix_ = false;                 // had a fix since GPS ON (no fix now = lost, not searching)
+  bool hasPrevFix_ = false;              // previous fix, for the jump check
+  double prevFixLat_ = 0, prevFixLon_ = 0;
+  uint32_t prevFixMs_ = 0;
+  uint32_t jumpUntilMs_ = 0;             // GPS distrusted until then after a jump (0 = no)
+  uint32_t nowMs_ = 0;
+  bool lastSuspect_ = false;
 
   // LoRa
   bunker::Position loraPos_;

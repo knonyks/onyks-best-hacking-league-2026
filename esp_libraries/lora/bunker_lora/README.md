@@ -10,6 +10,8 @@ Radio settings must be the same everywhere: 433 MHz, BW 125 kHz, SF 9, CR 4/7, p
 
 ## Beacon (TX)
 
+Full transmitter firmware: `esp_bunker_beacon/` (console for id / position / incidents, duty cycle limit).
+
 ```cpp
 #include "bunker_proto.h"
 #include "bunker_radio.h"

@@ -76,6 +76,7 @@ bool Parser::parse(Fix& fix) {
   if (strcmp(type, "RMC") == 0 && n >= 9) {
     // $GNRMC,time,status,lat,N,lon,E,speed(knots),course,date,...
     bool ok = f[2][0] == 'A';
+    if (n >= 13 && f[12][0] == 'N') ok = false;   // NMEA 2.3+ mode indicator: N = data not valid
     double lat, lon;
     if (ok && coord(f[3], f[4], lat) && coord(f[5], f[6], lon)) {
       fix.lat = lat;
@@ -90,8 +91,10 @@ bool Parser::parse(Fix& fix) {
     return true;
   }
   if (strcmp(type, "GGA") == 0 && n >= 8) {
-    // $GNGGA,time,lat,N,lon,E,quality,satellites,...
+    // $GNGGA,time,lat,N,lon,E,quality,satellites,hdop,...
+    fix.quality = atoi(f[6]);
     fix.satellites = atoi(f[7]);
+    fix.hdop = n >= 9 && f[8][0] ? (float)atof(f[8]) : 0;
     return true;
   }
   return false;

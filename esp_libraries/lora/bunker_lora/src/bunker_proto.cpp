@@ -109,17 +109,23 @@ void Beacon::incidentLatLon(int k, double& la, double& lo) const {
   xyToLatLon(inc[k].dx_m, inc[k].dy_m, lat(), lon(), la, lo);
 }
 
-Beacon* Tracker::find(uint8_t id) {
+Beacon* Tracker::find(uint8_t id, int64_t nowUs) {
   for (Beacon& b : beacons_)
     if (b.used && b.id == id) return &b;
+  Beacon* slot = nullptr;
   for (Beacon& b : beacons_)
     if (!b.used) {
-      b = Beacon();
-      b.used = true;
-      b.id = id;
-      return &b;
+      slot = &b;
+      break;
     }
-  return nullptr;
+  if (!slot)   // all used: take the beacon not heard for the longest time, if it is stale
+    for (Beacon& b : beacons_)
+      if (nowUs - b.lastSeenUs > BEACON_TIMEOUT_US && (!slot || b.lastSeenUs < slot->lastSeenUs)) slot = &b;
+  if (!slot) return nullptr;
+  *slot = Beacon();
+  slot->used = true;
+  slot->id = id;
+  return slot;
 }
 
 const Beacon* Tracker::addPacket(const uint8_t* buf, size_t len, float rssi, int64_t nowUs, ParseResult* result) {
@@ -129,7 +135,7 @@ const Beacon* Tracker::addPacket(const uint8_t* buf, size_t len, float rssi, int
   if (len < HEADER_SIZE) r = ParseResult::TooShort;
   else if (buf[0] != PROTO_VERSION) r = ParseResult::BadVersion;
   else if (n > MAX_INCIDENTS || len != HEADER_SIZE + n * INCIDENT_SIZE) r = ParseResult::BadLength;
-  else if (!(b = find(buf[1]))) r = ParseResult::TooManyBeacons;
+  else if (!(b = find(buf[1], nowUs))) r = ParseResult::TooManyBeacons;
   if (result) *result = r;
   if (r != ParseResult::Ok) return nullptr;
 
