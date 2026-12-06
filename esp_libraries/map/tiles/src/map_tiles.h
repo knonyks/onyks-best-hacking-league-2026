@@ -109,6 +109,10 @@ class MapImage {
   // The same with your own data sources (nullptr = no such layer).
   Status begin(Source* terrain, Source* roads);
 
+  // Changes the image size (e.g. 296x128 landscape <-> 128x296 portrait). The map files stay open;
+  // call load() again afterwards. Returns false if there is no memory for the new buffer.
+  bool setSize(uint16_t width, uint16_t height);
+
   void setLayers(uint8_t mask) { mask_ = mask; }  // TERRAIN, ROADS or TERRAIN | ROADS
   uint8_t layers() const { return mask_; }
   bool hasLayer(uint8_t layer) const;             // file for this layer is open

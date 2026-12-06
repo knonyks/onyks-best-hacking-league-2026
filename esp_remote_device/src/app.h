@@ -1,0 +1,169 @@
+// app - screens of the device (no ESP-IDF dependencies, testable on a PC).
+//
+//   MENU (tiles)   NAWIGACJA | TEREN
+//                  TETRIS | GPS ON/OFF | EKRAN (orientation: POZIOMO / PIONOWO / POZIOMO 180 / PIONOWO 180)
+//   In portrait (PIONOWO) the image is 128x296 and every screen uses a one-column layout.
+//
+// Everything can be done with the encoder alone; the two buttons are shortcuts.
+//
+//                  MENU                  NAWIGACJA / TEREN             TETRIS
+//   turn           choose a tile         move the map / zoom           move the piece
+//   click          open / toggle GPS     OPTIONS tiles                 rotate
+//   hold (0.7 s)   -                     OPTIONS tiles                 PAUSE tiles
+//   button 1       -                     back to the menu              back to the menu (game waits)
+//   button 2       open / toggle GPS     my position (GPS on)          drop
+//
+// Option tiles (row of tiles over the screen; turn = choose, click = OK, hold = close, button 1 = menu):
+//   map:    WROC | MOJA POZYCJA (GPS on) | ENKODER POZIOMO/PIONOWO/ZOOM | MENU
+//   tetris: GRAJ DALEJ | NOWA GRA | MENU      (after game over: NOWA GRA | MENU)
+//
+// The app only draws into the MapImage buffer. The caller shows it on the display:
+//   app.onKey(...); app.tick(now); app.setGps(...);
+//   ui::Refresh r = app.render();          // None / Partial / Full
+//   if (r != ui::Refresh::None) display.show(image) or display.showPartial(image);
+#pragma once
+#include <stdint.h>
+
+#include "map_cursor.h"
+#include "map_tiles.h"
+#include "tetris.h"
+
+namespace ui {
+
+// Left/Right = encoder turned, Press = encoder click, Hold = encoder held down,
+// Back = button 1, Action = button 2
+// Orientation (EKRAN tile): bit 0 = portrait, bit 1 = turned 180 degrees.
+enum : uint8_t { ORIENT_LANDSCAPE = 0, ORIENT_PORTRAIT = 1, ORIENT_LANDSCAPE_180 = 2, ORIENT_PORTRAIT_180 = 3 };
+inline bool isPortrait(uint8_t o) { return o & 1; }
+inline bool isRotated180(uint8_t o) { return o & 2; }
+
+enum class Key : uint8_t { Left, Right, Press, Hold, Back, Action };
+enum class Refresh : uint8_t { None, Partial, Full };
+enum class Screen : uint8_t { Menu, Navigation, Terrain, Tetris };
+
+const char* keyName(Key k);
+
+struct GpsState {
+  bool enabled = false;      // GPS switched on in the menu (and the UART is running)
+  bool fix = false;          // valid position
+  double lat = 0, lon = 0;
+  float headingDeg = -1;     // direction of travel, -1 = unknown / not moving
+  int satellites = 0;
+};
+
+struct Config {
+  double homeLat = 0, homeLon = 0;       // our position until the first GPS fix
+  bool hasTarget = false;                // navigation target (flag, compass, distance)
+  double targetLat = 0, targetLon = 0;
+  uint8_t navLayers = bhlmap::ROADS;     // layers of the "NAWIGACJA" screen
+  uint8_t terrainLayers = bhlmap::TERRAIN;
+  bool sdOk = false, mapOk = false;      // for the error message on the map screens
+  int panPixels = 32;                    // map move per encoder step
+  uint32_t panSettleMs = 300;            // redraw this long after the last encoder step
+  int maxPartials = 8;                   // full refresh after this many partial ones (ghosting)
+  bool gpsOnAtStart = false;             // GPS tile already ON after start-up (e.g. simulated GPS)
+  int gpsRedrawPx = 12;                  // redraw the map when our position moved this many pixels
+  uint8_t cursorSize = 11;               // size of our position arrow (px)
+  // Called when the map cannot be read (SD error); true = storage is back, load the map again.
+  bool (*recoverStorage)(void* ctx) = nullptr;
+  void* recoverCtx = nullptr;
+  // Zoom levels with map files on the card (ascending) and how to switch to one of them.
+  uint8_t zooms[12] = {};
+  int zoomCount = 0;
+  bool (*setZoom)(void* ctx, uint8_t zoom) = nullptr;
+  uint8_t orientation = 0;               // start orientation (ORIENT_*, e.g. saved in NVS)   // true = files of that zoom are open
+  void* zoomCtx = nullptr;
+};
+
+class App {
+ public:
+  App(bhlmap::MapImage& image, bhlmap::MapCursor& gfx, const Config& cfg);
+
+  void begin(uint32_t nowMs, uint32_t seed);
+  void onKey(Key k, uint32_t nowMs);
+  void tick(uint32_t nowMs);
+  void setGps(const GpsState& gps, uint32_t nowMs);
+
+  // GPS switch from the menu tile - the caller starts/stops the GPS UART accordingly.
+  bool gpsEnabled() const { return gpsOn_; }
+  Screen screen() const { return screen_; }
+  bool optionsOpen() const { return overlay_; }
+  // Display orientation from the EKRAN tile (ORIENT_*). The app resizes the image itself;
+  // the caller sets the panel: display.setPortrait(isPortrait(o)), display.setRotate180(isRotated180(o)).
+  uint8_t orientation() const { return orient_; }
+
+  // If something changed: draws the current screen into the image and says how to refresh it.
+  Refresh render();
+
+ private:
+  enum class Item : uint8_t { Resume, MyPosition, EncoderMode, Exit, NewGame };
+  enum class EncMode : uint8_t { Horizontal, Vertical, Zoom };   // what turning the encoder does on a map
+  static const int MAX_ITEMS = 4;
+
+  void open(Screen s);
+  void request(Refresh r);
+  bool isMap() const { return screen_ == Screen::Navigation || screen_ == Screen::Terrain; }
+  void myPosition(double& lat, double& lon) const;
+  void centreOnMe();
+  void pan(int dx, int dy);
+  void newGame(uint32_t nowMs);
+  void zoomStep(int dir);
+  static const char* encModeName(EncMode m);
+
+  // option tiles
+  int items(Item* out) const;
+  void openOptions();
+  void closeOptions(uint32_t nowMs);
+  void optionsKey(Key k, uint32_t nowMs);
+  void choose(Item it, uint32_t nowMs);
+
+  void drawCard(int16_t x, int16_t y, int16_t w, int16_t h, const char* title, uint8_t titleScale,
+                const char* sub, bool selected);
+  void drawMenu();
+  void drawMap();
+  void drawTetris();
+  void drawOptions();
+  void drawMessage(const char* line1, const char* line2);
+  int16_t textWrapped(int16_t x, int16_t y, int16_t maxW, const char* str, bool center);
+  void gpsStatusText(char* out, int size) const;
+
+  bhlmap::MapImage& img_;
+  bhlmap::MapCursor& gfx_;
+  Config cfg_;
+
+  Screen screen_ = Screen::Menu;
+  int menuIndex_ = 0;
+  Refresh pending_ = Refresh::None;
+  int partials_ = 0;
+
+  // option tiles over the map / tetris
+  bool overlay_ = false;
+  int overlayIndex_ = 0;
+
+  uint8_t orient_ = ORIENT_LANDSCAPE;
+  bool portrait() const { return isPortrait(orient_); }
+  void applyOrientation();
+
+  // GPS
+  bool gpsOn_ = false;
+  GpsState gps_;
+  double lastLat_ = 0, lastLon_ = 0;     // last known position (home until the first fix)
+
+  // map view
+  double viewLat_ = 0, viewLon_ = 0;
+  bool follow_ = false;                  // view follows the GPS position
+  EncMode encMode_ = EncMode::Horizontal;
+  uint8_t wantZoom_ = 0;                 // zoom chosen with the encoder (0 = keep the loaded one)
+  uint32_t panAt_ = 0;                   // time of the last encoder step (0 = nothing waiting)
+  double drawnMeLat_ = 0, drawnMeLon_ = 0;
+  bool drawnFix_ = false;
+  float drawnHeadingDeg_ = -1;           // heading of the drawn arrow (-1 = not known yet)
+  float lastHeading_ = 0;                // last known direction of travel (arrow keeps it when we stop)
+
+  // tetris
+  tetris::Game game_;
+  bool gameStarted_ = false;
+  uint32_t seed_ = 1;
+};
+
+}  // namespace ui

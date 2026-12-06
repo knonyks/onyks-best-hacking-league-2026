@@ -244,16 +244,16 @@ int16_t MapCursor::textWidth(const char* str, uint8_t scale) {
   return n ? (int16_t)(n * 6 * scale - scale) : 0;
 }
 
-int16_t MapCursor::text(int16_t x, int16_t y, const char* str, uint8_t scale) {
+int16_t MapCursor::text(int16_t x, int16_t y, const char* str, uint8_t scale, bool inverse) {
   if (scale < 1) scale = 1;
   int16_t w = textWidth(str, scale);
-  fillRect(x - 2, y - 2, w + 4, 7 * scale + 4, false);   // white box behind the text
+  fillRect(x - 2, y - 2, w + 4, 7 * scale + 4, inverse);   // box behind the text
   for (const char* p = str; *p; p++, x += 6 * scale) {
     const uint8_t* g = glyph(*p);
     if (!g) continue;
     for (int r = 0; r < 7; r++)
       for (int c = 0; c < 5; c++)
-        if (g[r] & (0x10 >> c)) fillRect(x + c * scale, y + r * scale, scale, scale, true);
+        if (g[r] & (0x10 >> c)) fillRect(x + c * scale, y + r * scale, scale, scale, !inverse);
   }
   return w;
 }

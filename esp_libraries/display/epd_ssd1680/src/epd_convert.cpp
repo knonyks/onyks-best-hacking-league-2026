@@ -27,4 +27,22 @@ void landscapeToPanel(const uint8_t* image, uint8_t* panel, bool rotate180) {
   }
 }
 
+// Portrait pixel (x, y) is panel pixel (px = x, py = y); rotate180: (127 - x, 295 - y).
+void portraitToPanel(const uint8_t* image, uint8_t* panel, bool rotate180) {
+  const int stride = 16;   // 128 px per portrait row
+  for (int py = 0; py < 296; py++) {
+    if (!rotate180) {
+      for (int pb = 0; pb < 16; pb++) panel[py * 16 + pb] = (uint8_t)~image[py * stride + pb];   // 1 = white
+      continue;
+    }
+    const uint8_t* row = image + (295 - py) * stride;
+    for (int pb = 0; pb < 16; pb++) {
+      uint8_t in = row[15 - pb], out = 0;
+      for (int bit = 0; bit < 8; bit++)   // mirror the bits of the byte
+        if (in & (1 << bit)) out |= (uint8_t)(0x80 >> bit);
+      panel[py * 16 + pb] = (uint8_t)~out;
+    }
+  }
+}
+
 }  // namespace epd

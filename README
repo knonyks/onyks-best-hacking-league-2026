@@ -18,11 +18,13 @@ Definicje w kodzie: `esp_remote_device/include/pins.h` (przy zmianie pinów popr
 | GPIO5  | LoRa | CS (VSPI) |
 | GPIO21 | Accel & Gyro | SDA |
 | GPIO22 | Accel & Gyro | SCL |
-| GPIO1  | GPS | ESP TX → GPS RX (UART0) |
-| GPIO3  | GPS | ESP RX ← GPS TX (UART0) |
+| GPIO35 | GPS | ESP RX ← GPS TX (UART2) |
+| GPIO2  | GPS | ESP TX → GPS RX (UART2) – oszczędzanie energii (tryb Power Save, uśpienie modułu) |
 | GPIO27 | Enkoder | A (CLK) |
 | GPIO26 | Enkoder | B (DT) |
 | GPIO25 | Enkoder | SW (przycisk) |
+| GPIO16 | Przycisk 1 | GPIO (do GND) – WSTECZ / menu |
+| GPIO17 | Przycisk 2 | GPIO (do GND) – AKCJA |
 
 ### Uwagi
 
@@ -30,7 +32,56 @@ Definicje w kodzie: `esp_remote_device/include/pins.h` (przy zmianie pinów popr
 - **GPIO12** (MISO karty SD) to pin konfiguracyjny: przy włączaniu musi być w stanie niskim, inaczej
   ESP32 ustawi napięcie flash na 1,8 V i może nie wystartować. Jeśli płytka nie startuje z podłączoną kartą:
   `espefuse.py --port COMx set_flash_voltage 3.3V` (jednorazowo, nieodwracalne).
-- **GPIO1/GPIO3** to UART0 – konsola USB i wgrywanie programu. GPS działa tam tylko przy wyłączonej konsoli
-  (menuconfig → ESP System Settings → Channel for console output → None) i trzeba go odłączać przy wgrywaniu.
+- **GPS na UART2 (RX = GPIO35)**, a nie na GPIO1/GPIO3: tamte to UART0 = konsola USB i wgrywanie.
+  Na UART0 GPS przestawiał konsolę na 9600 bodów (log zamieniał się w śmieci) i trzeba go było odłączać
+  przy wgrywaniu. GPIO35 jest tylko wejściem – w sam raz na RX.
+- **GPIO2** (TX do GPS) to pin konfiguracyjny: przy starcie wgrywania musi być w stanie niskim. Jeśli
+  wgrywanie kończy się „Wrong boot mode”, odłączaj ten przewód na czas wgrywania. Bez niego GPS działa,
+  tylko bez oszczędzania energii (`PIN_GPS_TX -1` w `pins.h`).
+- **Oszczędzanie energii GPS** (`GPS_POWER_SAVE 1` w `main.cpp`): po włączeniu moduł dostaje tryb
+  Power Save (u-blox, ~3–4× mniej prądu po złapaniu fixa) i wysyła tylko RMC + GGA; po wyłączeniu
+  kafelka GPS (a w `SIM_GPS 2` – po pierwszym fixie) moduł idzie w uśpienie (backup, dziesiątki µA)
+  i pamięta satelity, więc kolejny fix jest szybki.
 - **GPIO34** jest tylko wejściem – w sam raz na BUSY.
 - GPIO5 i GPIO15 to też piny konfiguracyjne, ale jako CS (stan wysoki w spoczynku) nie przeszkadzają.
+- **Przyciski** (GPIO16, GPIO17, SW enkodera) zwierają pin do GND – podciąganie do 3,3 V jest wewnętrzne.
+  GPIO16/17 są wolne na module ESP32-WROOM (na WROVER zajmuje je PSRAM).
+
+## Menu i sterowanie
+
+Po starcie kafelki: **NAWIGACJA** (drogi + cel), **TEREN** (poziomice) / **TETRIS**, **GPS ON/OFF**, **EKRAN**
+(orientacja: kolejne kliknięcia **POZIOMO → PIONOWO → POZIOMO 180 → PIONOWO 180**; w pionie ekran ma
+128×296 i wszystkie widoki – menu, mapy, opcje, tetris – układają się w jedną kolumnę; ustawienie jest
+zapamiętywane w pamięci flash i działa po restarcie).
+
+Wszystko da się obsłużyć samym enkoderem, przyciski to skróty.
+
+| Element | Menu | Nawigacja / Teren | Tetris |
+|---|---|---|---|
+| Obrót enkodera | wybór kafelka | przesuwanie mapy | klocek w lewo / prawo |
+| Klik enkodera | otwórz / przełącz GPS, EKRAN | **kafelki OPCJE** | obrót klocka |
+| Przytrzymanie enkodera (0,7 s) | – | **kafelki OPCJE** | **PAUZA** (kafelki) |
+| Przycisk 1 (GPIO16) | – | powrót do menu | powrót do menu (gra czeka) |
+| Przycisk 2 (GPIO17) | otwórz / przełącz GPS | **moja pozycja** (gdy GPS włączony) | zrzut klocka |
+
+Kafelki opcji (obrót = wybór, klik = OK, przytrzymanie = zamknij, przycisk 1 = menu):
+- mapa: `WROC DO MAPY` · `MOJA POZYCJA` (gdy GPS włączony) · `ENKODER POZIOMO/PIONOWO/ZOOM` · `MENU WYJSCIE`
+- tetris (pauza – gra stoi): `GRAJ DALEJ` · `NOWA GRA` · `MENU WYJSCIE`; po końcu gry same się pokazują: `NOWA GRA` · `MENU`
+
+- Na mapach nasza pozycja to **kropka**, a **strzałka** w kierunku ruchu, gdy GPS ma fix i idziemy (> 1,5 km/h).
+  Bez GPS pozycja = ostatni fix albo punkt startowy (`POS_LAT/POS_LON` w `src/main.cpp`).
+- Z włączonym GPS mapa śledzi pozycję; po ręcznym przesunięciu pojawia się podpowiedź `B2: MOJA POZYCJA`.
+- Menu, Tetris i przesuwanie mapy używają szybkiego odświeżania częściowego (~0,5 s), co 25 odświeżeń
+  i przy zmianie ekranu jest pełne (~2–3 s) – usuwa „duchy”. Jeśli częściowe źle wygląda na danym
+  ekranie: `USE_PARTIAL_REFRESH 0` w `src/main.cpp`.
+- Podgląd ekranów na PC (bez płytki): `tests/ui_sim` (opis w pliku `ui_sim.cpp`).
+- **Zoom**: kafelek `ENKODER` przełącza, co robi obrót enkodera na mapie: przesuw poziomo → pionowo → **ZOOM**
+  (w prawo = bliżej, w lewo = dalej). Poziomy zoomu = pliki `terrain_zN.bin` / `roads_zN.bin` na karcie
+  (wykrywane przy starcie, w logu `zoom N: ...`). Tryb ZOOM pojawia się, gdy na karcie są co najmniej 2 poziomy:
+  `python maps.py generate --area warsaw --pbf mazowieckie-261204.osm.pbf --zoom 12 13 14 15 16`
+  (z15 ~4×, z16 ~16× większe od z14). Aktualny poziom widać na mapie: `ENK: ... Z14`.
+- **Symulacja GPS** (`SIM_GPS` w `src/main.cpp`: 0 = prawdziwy GPS, 1 = symulacja od `POS_LAT/POS_LON`,
+  2 = start z pierwszego prawdziwego fixa, dalej symulacja): kafelek GPS ON zamiast UART uruchamia
+  sztuczną pozycję – start w `POS_LAT/POS_LON`, co `SIM_GPS_PERIOD_MS` (3 s) przesunięcie o `SIM_GPS_STEP_M`
+  (30 m) w kierunku `SIM_GPS_HEADING` (315° = w stronę celu), opcjonalnie skręt `SIM_GPS_TURN_DEG`.
+  Do prawdziwego GPS ustaw `SIM_GPS 0`.

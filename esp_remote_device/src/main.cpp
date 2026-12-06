@@ -1,20 +1,24 @@
-// esp_remote_device - example: map of Warsaw on the 2.9" E-Paper.
+// esp_remote_device - start menu (tiles) on the 2.9" E-Paper, controlled by the encoder and 2 buttons:
+//   NAWIGACJA (roads + target) | TEREN (contour lines) | TETRIS | GPS ON/OFF
+// Screens and controls: src/app.h. Encoder/buttons: src/input.cpp. Tetris: src/tetris.cpp.
+// The screens can be previewed on a PC: tests/ui_sim.
 //
-// Shows the map (terrain + roads) around a fixed point, with the position cursor.
 // Libraries from ../esp_libraries (platformio.ini -> lib_extra_dirs):
 //   map_tiles   - loads the map image for a latitude/longitude from the SD card
 //   map_cursor  - draws the cursor / markers / text on that image
-//   epd_ssd1680 - E-Paper driver
-//   gps_nmea    - GPS (off by default, see USE_GPS)
+//   epd_ssd1680 - E-Paper driver (full + partial refresh)
+//   gps_nmea    - GPS (switched on/off from the menu)
 //
 // SD card (FAT32), in the root: terrain_z14.bin and roads_z14.bin
 // (from generate_nav_and_terrain/sdcard, made by maps.py).
 //
 // Every start-up step is logged as "[n/5] ... OK / FAILED" with its time, so the serial
-// monitor shows exactly where it stops. After start-up a heartbeat is logged every 10 s.
+// monitor shows exactly where it stops. After start-up every key and a heartbeat (every 10 s) are logged.
 
 #include <dirent.h>
+#include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 
@@ -25,35 +29,71 @@
 #include "esp_heap_caps.h"
 #include "esp_idf_version.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "esp_vfs_fat.h"
+#include "nvs.h"
+#include "nvs_flash.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "sdmmc_cmd.h"
 
+#include "app.h"
 #include "epd_ssd1680.h"
 #include "gps_nmea.h"
 #include "map_cursor.h"
 #include "map_tiles.h"
 
+#include "input.h"
 #include "pins.h"   // all pins: include/pins.h
 #include "sd_probe.h"
 
-// GPS is on UART0 (GPIO1/3) = the USB console, so it is off by default: the map uses POS_LAT/POS_LON.
-// To use it, turn the console off in menuconfig (see include/pins.h) and set USE_GPS 1.
-#define USE_GPS 0
-
-// ---------------------------------------------------------------- map settings
-#define POS_LAT 52.217107        // position shown on the map (Warsaw, Plac Politechniki)
+// ---------------------------------------------------------------- settings
+// GPS: UART2, RX = GPIO35 (see include/pins.h). Switched on/off from the menu (GPS tile).
+#define GPS_BAUD 9600            // usual for u-blox / ATGM; with GPS_AUTOBAUD other rates are tried too
+#define GPS_AUTOBAUD 1           // at GPS ON: find the rate the module talks at (takes up to ~8 s)
+#define GPS_POWER_SAVE 1         // u-blox Power Save Mode after the first fix (needs PIN_GPS_TX, see pins.h)
+#define GPS_SLEEP_WHEN_OFF 0     // 1 = module to backup mode when the GPS is switched off. Some modules wake up
+                                 //     only after a power cycle - turn on once waking is confirmed to work.
+#define POS_LAT 52.217107        // our position until the first GPS fix (Warsaw, Plac Politechniki)
 #define POS_LON 21.015304
-#define TARGET_LAT 52.2195       // example target point (flag + compass + distance)
+#define TARGET_LAT 52.2195       // navigation target (flag + compass + distance)
 #define TARGET_LON 21.0110
+#define NAV_LAYERS bhlmap::ROADS        // NAWIGACJA screen (can be bhlmap::ROADS | bhlmap::TERRAIN)
+#define TERRAIN_LAYERS bhlmap::TERRAIN  // TEREN screen
 #define SD_MOUNT "/sdcard"
-#define MAP_TERRAIN SD_MOUNT "/terrain_z14.bin"
-#define MAP_ROADS SD_MOUNT "/roads_z14.bin"
-#define REDRAW_SECONDS 60        // with GPS: also after moving ~120 m
+// Map files on the card: terrain_z<zoom>.bin and roads_z<zoom>.bin. Every zoom level found on the card
+// can be chosen on the map screens (maps.py --zoom 12 13 14 15 16 makes several levels at once).
+#define START_ZOOM 14            // zoom at start-up (if its files exist, else the nearest one)
+#define MIN_ZOOM 8
+#define MAX_ZOOM 18
 #define SD_FREQ_KHZ 10000        // lower to 4000 if the card is not detected
+#define SD_REMOUNT_TRIES 3       // after an SD read error
+// TEST: 1 = never refresh the E-Ink (screens only in the log). If the map then loads from the SD card
+// without errors, the E-Ink refresh (power dip / noise on the shared bus) is what breaks the card.
+#define DIAG_NO_DISPLAY_REFRESH 0
+
+// GPS mode:
+//   SIM_GPS 0 - real GPS (UART2)
+//   SIM_GPS 1 - fully simulated: starts at POS_LAT/POS_LON, no GPS module needed
+//   SIM_GPS 2 - TEST: the FIRST position comes from the real GPS, then the module is switched off and
+//               every SIM_GPS_PERIOD_MS the position moves SIM_GPS_STEP_M metres from there
+// Movement: direction SIM_GPS_HEADING (0 = north, 90 = east), turning by SIM_GPS_TURN_DEG each step.
+// Switching the GPS tile off and on again in mode 2 takes a new real position.
+#define SIM_GPS 2
+#define SIM_GPS_PERIOD_MS 5000
+#define SIM_GPS_STEP_M 30.0
+#define SIM_GPS_HEADING 315.0    // north-west
+#define SIM_GPS_TURN_DEG 0.0     // e.g. 10 = walks in a big circle
+
+#define MAX_PARTIALS 8           // full refresh after this many fast ones (removes ghosting)
+#define USE_PARTIAL_REFRESH 1    // 0 = every change with a full refresh (if partial looks wrong on the panel)
+#define ENC_STEPS_PER_DETENT 4   // 2 if one click of the encoder moves two positions
+#define ENC_REVERSE 1            // 0/1: swap if the encoder turns the wrong way
+#define LOOP_MS 20               // main loop period
+#define PANEL_SLEEP_MS 5000      // panel to deep sleep after this long without a change
+#define APP_STACK 10240
 
 static const char* TAG = "main";
 
@@ -143,11 +183,10 @@ static void listSdCard() {
   if (n == 0) ESP_LOGW(TAG, "  (the card is empty)");
 }
 
-static bool mountSdCard() {
-  ESP_LOGI(TAG, "[2/5] SD card (HSPI): CS %d, %d kHz, mounting at %s ...", PIN_SD_CS, SD_FREQ_KHZ, SD_MOUNT);
-  ESP_LOGI(TAG, "      (if nothing follows for a long time: check SD wiring, CS pin and 3.3 V power)");
-  int64_t t0 = esp_timer_get_time();
+static sdmmc_card_t* sdCard = nullptr;
 
+// Mounts the card at SD_MOUNT (used at start-up and by remountSd()).
+static esp_err_t sdMount() {
   sdmmc_host_t host = SDSPI_HOST_DEFAULT();
   host.slot = SPI2_HOST;
   host.max_freq_khz = SD_FREQ_KHZ;
@@ -161,6 +200,14 @@ static bool mountSdCard() {
   mount.max_files = 4;
   mount.allocation_unit_size = 16 * 1024;
 
+  return esp_vfs_fat_sdspi_mount(SD_MOUNT, &host, &slot, &mount, &sdCard);
+}
+
+static bool mountSdCard() {
+  ESP_LOGI(TAG, "[2/5] SD card (HSPI): CS %d, %d kHz, mounting at %s ...", PIN_SD_CS, SD_FREQ_KHZ, SD_MOUNT);
+  ESP_LOGI(TAG, "      (if nothing follows for a long time: check SD wiring, CS pin and 3.3 V power)");
+  int64_t t0 = esp_timer_get_time();
+
   // SD cards need pull-ups on the data lines; enable the ESP32 internal ones (~45 kOhm) in case
   // the module has none. External 10 kOhm pull-ups to 3.3 V are better if this is not enough.
   gpio_set_pull_mode((gpio_num_t)PIN_HSPI_MISO, GPIO_PULLUP_ONLY);
@@ -171,8 +218,7 @@ static bool mountSdCard() {
   // low-level check first: logs raw card answers and a VERDICT line
   sdProbe(SPI2_HOST, PIN_HSPI_MISO, PIN_HSPI_MOSI, PIN_HSPI_SCK, PIN_SD_CS);
 
-  sdmmc_card_t* card = nullptr;
-  esp_err_t err = esp_vfs_fat_sdspi_mount(SD_MOUNT, &host, &slot, &mount, &card);
+  esp_err_t err = sdMount();
   if (err != ESP_OK) {
     ESP_LOGE(TAG, "[2/5] SD card FAILED after %d ms: %s", msSince(t0), esp_err_to_name(err));
     if (err == ESP_ERR_TIMEOUT)
@@ -187,25 +233,99 @@ static bool mountSdCard() {
     return false;
   }
   ESP_LOGI(TAG, "[2/5] SD card OK (%d ms)", msSince(t0));
-  sdmmc_card_print_info(stdout, card);
+  sdmmc_card_print_info(stdout, sdCard);
   listSdCard();
   return true;
 }
 
 // ---------------------------------------------------------------- [3/5] map files
-static bool openMapFiles() {
-  ESP_LOGI(TAG, "[3/5] map files: %s, %s ...", MAP_TERRAIN, MAP_ROADS);
+static uint8_t zooms[MAX_ZOOM - MIN_ZOOM + 1];   // zoom levels found on the card, ascending
+static int zoomCount = 0;
+static uint8_t currentZoom = 0;
+
+static void mapPath(char* out, size_t size, const char* layer, int zoom) {
+  snprintf(out, size, SD_MOUNT "/%s_z%d.bin", layer, zoom);
+}
+
+static bool fileExists(const char* path) {
+  struct stat st;
+  return stat(path, &st) == 0 && st.st_size > 0;
+}
+
+static void scanZooms() {
+  zoomCount = 0;
+  char t[48], r[48];
+  for (int z = MIN_ZOOM; z <= MAX_ZOOM; z++) {
+    mapPath(t, sizeof(t), "terrain", z);
+    mapPath(r, sizeof(r), "roads", z);
+    bool hasT = fileExists(t), hasR = fileExists(r);
+    if (!hasT && !hasR) continue;
+    zooms[zoomCount++] = (uint8_t)z;
+    ESP_LOGI(TAG, "      zoom %d: terrain %s, roads %s", z, hasT ? "yes" : "NO", hasR ? "yes" : "NO");
+  }
+}
+
+// Opens the map files of one zoom level (used at start-up, when zooming and after an SD remount).
+static bhlmap::Status openZoom(uint8_t zoom) {
+  char t[48], r[48];
+  mapPath(t, sizeof(t), "terrain", zoom);
+  mapPath(r, sizeof(r), "roads", zoom);
   int64_t t0 = esp_timer_get_time();
-  bhlmap::Status st = mapImage.begin(MAP_TERRAIN, MAP_ROADS);
-  ESP_LOGI(TAG, "      terrain: %s", bhlmap::statusText(mapImage.layerStatus(bhlmap::TERRAIN)));
-  ESP_LOGI(TAG, "      roads:   %s", bhlmap::statusText(mapImage.layerStatus(bhlmap::ROADS)));
-  if (st != bhlmap::Status::Ok) {
-    ESP_LOGE(TAG, "[3/5] map files FAILED: %s", bhlmap::statusText(st));
-    ESP_LOGE(TAG, "      copy terrain_z14.bin and roads_z14.bin to the ROOT of the card");
+  bhlmap::Status st = mapImage.begin(fileExists(t) ? t : nullptr, fileExists(r) ? r : nullptr);
+  if (st == bhlmap::Status::Ok) currentZoom = zoom;
+  ESP_LOGI(TAG, "map zoom %u: %s (%d ms) - terrain %s, roads %s", zoom, bhlmap::statusText(st), msSince(t0),
+           bhlmap::statusText(mapImage.layerStatus(bhlmap::TERRAIN)),
+           bhlmap::statusText(mapImage.layerStatus(bhlmap::ROADS)));
+  return st;
+}
+
+static bool openMapFiles() {
+  ESP_LOGI(TAG, "[3/5] map files: %s/terrain_z*.bin, roads_z*.bin ...", SD_MOUNT);
+  int64_t t0 = esp_timer_get_time();
+  scanZooms();
+  if (zoomCount == 0) {
+    ESP_LOGE(TAG, "[3/5] map files FAILED: no terrain_z*.bin / roads_z*.bin on the card");
+    ESP_LOGE(TAG, "      copy the .bin files from generate_nav_and_terrain/sdcard to the ROOT of the card");
     return false;
   }
-  ESP_LOGI(TAG, "[3/5] map files OK (%d ms), zoom %u", msSince(t0), mapImage.zoom());
+  uint8_t start = zooms[0];   // START_ZOOM or the nearest level on the card
+  for (int i = 0; i < zoomCount; i++)
+    if (abs(zooms[i] - START_ZOOM) < abs(start - START_ZOOM)) start = zooms[i];
+  bhlmap::Status st = openZoom(start);
+  if (st != bhlmap::Status::Ok) {
+    ESP_LOGE(TAG, "[3/5] map files FAILED: %s", bhlmap::statusText(st));
+    return false;
+  }
+  ESP_LOGI(TAG, "[3/5] map files OK (%d ms), %d zoom level(s), start zoom %u", msSince(t0), zoomCount, currentZoom);
   return true;
+}
+
+// ---------------------------------------------------------------- SD recovery
+// A map read failed (seen as "sdmmc_read_blocks failed (0x107)" after an E-Ink refresh: the card
+// stops answering, e.g. after a supply dip). Mount the card again and reopen the map files;
+// the app then loads the map once more. Called from the app (ui::Config::recoverStorage).
+static bool remountSd(void*) {
+  int64_t t0 = esp_timer_get_time();
+  mapImage.begin((const char*)nullptr, (const char*)nullptr);   // close the map files first
+  for (int attempt = 1; attempt <= SD_REMOUNT_TRIES; attempt++) {
+    ESP_LOGW(TAG, "SD read error - remounting the card (attempt %d/%d) ...", attempt, SD_REMOUNT_TRIES);
+    if (sdCard) {
+      esp_vfs_fat_sdcard_unmount(SD_MOUNT, sdCard);
+      sdCard = nullptr;
+    }
+    vTaskDelay(pdMS_TO_TICKS(100 * attempt));   // give the card time to settle
+    esp_err_t err = sdMount();
+    if (err != ESP_OK) {
+      ESP_LOGE(TAG, "SD remount FAILED: %s", esp_err_to_name(err));
+      sdCard = nullptr;
+      continue;
+    }
+    bhlmap::Status st = openZoom(currentZoom);
+    ESP_LOGW(TAG, "SD remounted in %d ms, map files: %s", msSince(t0), bhlmap::statusText(st));
+    if (st == bhlmap::Status::Ok) return true;
+  }
+  ESP_LOGE(TAG, "SD card does not come back (%d ms) - will try again on the next map redraw", msSince(t0));
+  return false;
 }
 
 // ---------------------------------------------------------------- [4/5] display
@@ -222,122 +342,327 @@ static bool initDisplay() {
   return true;
 }
 
-// ---------------------------------------------------------------- [5/5] screen
-static void showOnDisplay() {
+// ---------------------------------------------------------------- [5/5] screens
+static void refresh(ui::Refresh r) {
   if (!displayOk) {
     ESP_LOGW(TAG, "display not available - image not shown");
     return;
   }
+  if (DIAG_NO_DISPLAY_REFRESH) {
+    ESP_LOGW(TAG, "DIAG_NO_DISPLAY_REFRESH: %s refresh skipped", r == ui::Refresh::Full ? "full" : "partial");
+    return;
+  }
   int64_t t0 = esp_timer_get_time();
-  esp_err_t err = display.show(mapImage.buffer());   // full refresh ~2-3 s
+  bool partial = r == ui::Refresh::Partial && USE_PARTIAL_REFRESH;
+  esp_err_t err = partial ? display.showPartial(mapImage.buffer()) : display.show(mapImage.buffer());
   if (err == ESP_OK)
-    ESP_LOGI(TAG, "display updated (%d ms)", msSince(t0));
+    ESP_LOGI(TAG, "display updated: %s (%d ms)", partial ? "partial" : "FULL", msSince(t0));
   else
     ESP_LOGE(TAG, "display update FAILED: %s", esp_err_to_name(err));
 }
 
-// Error screen when there is no map (so the display shows what is wrong).
-static void showMessage(const char* line1, const char* line2) {
-  mapImage.clear();
-  cursor.text(10, 30, line1, 2);
-  cursor.text(10, 70, line2, 1);
-  showOnDisplay();
+static uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
+
+static const char* screenName(ui::Screen s) {
+  switch (s) {
+    case ui::Screen::Menu: return "MENU";
+    case ui::Screen::Navigation: return "NAWIGACJA";
+    case ui::Screen::Terrain: return "TEREN";
+    case ui::Screen::Tetris: return "TETRIS";
+  }
+  return "?";
 }
 
-static void drawMapScreen(double lat, double lon, bool hasFix, float heading) {
-  ESP_LOGI(TAG, "[5/5] drawing map at %.6f, %.6f ...", lat, lon);
+// ---------------------------------------------------------------- settings in flash (NVS)
+// Display orientation from the EKRAN tile (ui::ORIENT_*) survives a restart.
+static uint8_t loadOrientation() {
+  nvs_handle_t h;
+  uint8_t v = 0;
+  if (nvs_open("ui", NVS_READONLY, &h) == ESP_OK) {
+    nvs_get_u8(h, "orient", &v);
+    nvs_close(h);
+  }
+  return v & 3;
+}
+
+static void saveOrientation(uint8_t o) {
+  nvs_handle_t h;
+  esp_err_t err = nvs_open("ui", NVS_READWRITE, &h);
+  if (err == ESP_OK) {
+    err = nvs_set_u8(h, "orient", o);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+  }
+  if (err != ESP_OK) ESP_LOGW(TAG, "cannot save the orientation: %s", esp_err_to_name(err));
+}
+
+static const char* orientName(uint8_t o) {
+  static const char* const N[4] = {"landscape", "portrait", "landscape 180", "portrait 180"};
+  return N[o & 3];
+}
+
+static void setPanelOrientation(uint8_t o) {
+  display.setPortrait(ui::isPortrait(o));
+  display.setRotate180(ui::isRotated180(o));
+}
+
+// ---------------------------------------------------------------- GPS wiring test
+// Before the UART takes the pin: counts level changes on the GPS RX pin for 1 s. The module sends
+// NMEA text every second, so a connected GPS gives hundreds of changes; 0 = no signal on this pin.
+static void probeGpsPin() {
+  gpio_config_t io = {};   // plain input, no pull resistors (GPIO34-39 have none)
+  io.pin_bit_mask = 1ULL << PIN_GPS_RX;
+  io.mode = GPIO_MODE_INPUT;
+  gpio_config(&io);
+  int last = gpio_get_level((gpio_num_t)PIN_GPS_RX), changes = 0, high = 0, samples = 0;
   int64_t t0 = esp_timer_get_time();
-
-  // 1) map image around the position
-  bhlmap::Status st = mapImage.load(lat, lon);
-  if (bhlmap::isError(st)) ESP_LOGE(TAG, "map load error: %s", bhlmap::statusText(st));
-
-  // 2) compass arrow towards the target (top-right corner)
-  float brg = (float)bhlmap::geo::bearing(lat, lon, TARGET_LAT, TARGET_LON);
-  cursor.drawDirectionArrow(mapImage.width() - 18, 18, 12, brg);
-
-  // 3) target flag (or an arrow at the edge if it is outside the screen)
-  bool targetVisible = cursor.drawMarker(TARGET_LAT, TARGET_LON, bhlmap::MarkerStyle::Flag);
-
-  // 4) position cursor: arrow when moving with GPS, otherwise a dot
-  cursor.draw(lat, lon, hasFix ? heading : -1.0f);
-
-  // 5) distance to the target
-  char line[24];
-  double dist = bhlmap::geo::distance(lat, lon, TARGET_LAT, TARGET_LON);
-  if (dist < 1000) snprintf(line, sizeof(line), "%d m", (int)dist);
-  else snprintf(line, sizeof(line), "%.1f km", dist / 1000.0);
-  cursor.text(3, mapImage.height() - 10, line);
-  if (USE_GPS && !hasFix) cursor.text(3, 3, "NO GPS");
-
-  ESP_LOGI(TAG, "[5/5] image ready (%d ms): target %s, distance %s, bearing %.0f deg", msSince(t0),
-           targetVisible ? "on screen" : "off screen (edge arrow)", line, brg);
-  showOnDisplay();
+  while (esp_timer_get_time() - t0 < 1100000) {   // > 1 s: at least one NMEA burst
+    int v = gpio_get_level((gpio_num_t)PIN_GPS_RX);
+    if (v != last) changes++;
+    last = v;
+    high += v;
+    samples++;
+    if ((samples & 0x3FFF) == 0) vTaskDelay(1);   // let the idle task run (watchdog)
+  }
+  int highPct = samples ? high * 100 / samples : 0;
+  if (changes > 20)
+    ESP_LOGI(TAG, "GPS pin test: GPIO%d OK - %d level changes in 1.1 s (signal from the GPS arrives)", PIN_GPS_RX,
+             changes);
+  else if (highPct > 95)   // steady HIGH: a line is connected (UART idle = HIGH) but nothing is sent
+    ESP_LOGE(TAG, "GPS pin test: GPIO%d is HIGH all the time, no data. Either the wire goes to the GPS *RX* "
+                  "(swap the two wires: GPS TX -> D%d, GPS RX -> D%d), or the module is silent (asleep: "
+                  "unplug its power for a moment)",
+             PIN_GPS_RX, PIN_GPS_RX, PIN_GPS_TX);
+  else
+    ESP_LOGE(TAG, "GPS pin test: GPIO%d has NO signal (%d changes, HIGH %d%% of the time). Check: GPS TX -> "
+                  "pin D%d, common GND of GPS and ESP, GPS power (VCC 3.3-5 V, its LED on). If the module was put "
+                  "to sleep before, unplug its power for a moment",
+             PIN_GPS_RX, changes, highPct, PIN_GPS_RX);
 }
+
+// ---------------------------------------------------------------- simulated GPS
+struct SimGps {
+  bool running = false;
+  bool seeded = SIM_GPS == 1;            // has a start position (mode 2: waits for the real GPS)
+  double lat = POS_LAT, lon = POS_LON;   // kept when switched off and on again
+  double heading = SIM_GPS_HEADING;
+  uint32_t lastStep = 0;
+  bool first = true;
+
+  // Start point = a real GPS fix (mode 2).
+  void seed(const gps::Fix& real, uint32_t now) {
+    lat = real.lat;
+    lon = real.lon;
+    seeded = true;
+    first = true;
+    ESP_LOGW(TAG, "SIM GPS: start from the real GPS position %.6f %.6f (%d sats), now moving %.0f m every %d ms",
+             lat, lon, real.satellites, SIM_GPS_STEP_M, SIM_GPS_PERIOD_MS);
+    (void)now;
+  }
+
+  // Fills a fake fix; true when the position changed (first call and then every SIM_GPS_PERIOD_MS).
+  bool update(uint32_t now, gps::Fix& fix) {
+    if (!first && now - lastStep < SIM_GPS_PERIOD_MS) return false;
+    if (!first) {
+      const double R = 6371000.0, DEG = 3.14159265358979 / 180.0;
+      lat += SIM_GPS_STEP_M * cos(heading * DEG) / R / DEG;
+      lon += SIM_GPS_STEP_M * sin(heading * DEG) / (R * cos(lat * DEG)) / DEG;
+      heading = fmod(heading + SIM_GPS_TURN_DEG + 360.0, 360.0);
+    }
+    first = false;
+    lastStep = now;
+    fix.valid = true;
+    fix.lat = lat;
+    fix.lon = lon;
+    fix.speedKmh = (float)(SIM_GPS_STEP_M / (SIM_GPS_PERIOD_MS / 1000.0) * 3.6);
+    fix.courseDeg = (float)heading;
+    fix.satellites = 8;
+    fix.updates++;
+    ESP_LOGI(TAG, "SIM GPS: %.6f %.6f, heading %.0f deg, %.1f km/h", lat, lon, heading, fix.speedKmh);
+    return true;
+  }
+};
 
 // ---------------------------------------------------------------- main task
-static void mapTask(void*) {
+static void appTask(void*) {
   int64_t tStart = esp_timer_get_time();
 
   sdOk = initSpiBus();
   if (sdOk) sdOk = mountSdCard();
   mapOk = sdOk && openMapFiles();
   if (!mapOk) mapImage.begin((const char*)nullptr, (const char*)nullptr);   // only allocates the image buffer
-  mapImage.setLayers(bhlmap::TERRAIN | bhlmap::ROADS);   // or only bhlmap::ROADS / bhlmap::TERRAIN
   displayOk = initDisplay();
+  uint8_t orient = loadOrientation();
+  setPanelOrientation(orient);
+  ESP_LOGI(TAG, "display orientation: %s", orientName(orient));
+
+  input::Config in;
+  in.encA = PIN_ENC_A;
+  in.encB = PIN_ENC_B;
+  in.encSw = PIN_ENC_SW;
+  in.button1 = PIN_BUTTON_1;
+  in.button2 = PIN_BUTTON_2;
+  in.stepsPerDetent = ENC_STEPS_PER_DETENT;
+  in.reverse = ENC_REVERSE;
+  esp_err_t err = input::begin(in);
+  if (err != ESP_OK) ESP_LOGE(TAG, "input (encoder/buttons) FAILED: %s", esp_err_to_name(err));
   logMemory("after init");
 
-  double lat = POS_LAT, lon = POS_LON;
-  if (mapOk)
-    drawMapScreen(lat, lon, false, -1);
-  else if (!sdOk)
-    showMessage("NO SD CARD", "CHECK WIRING / FAT32");
-  else
-    showMessage("NO MAP FILES", "COPY THE .BIN FILES TO THE SD CARD");
+  ui::Config cfg;
+  cfg.homeLat = POS_LAT;
+  cfg.homeLon = POS_LON;
+  cfg.hasTarget = true;
+  cfg.targetLat = TARGET_LAT;
+  cfg.targetLon = TARGET_LON;
+  cfg.navLayers = NAV_LAYERS;
+  cfg.terrainLayers = TERRAIN_LAYERS;
+  cfg.sdOk = sdOk;
+  cfg.maxPartials = MAX_PARTIALS;
+#if SIM_GPS
+  cfg.gpsOnAtStart = true;   // simulated position runs from the start
+  cfg.gpsRedrawPx = 1;       // redraw on every simulated step (every SIM_GPS_PERIOD_MS)
+  if (SIM_GPS == 2) ESP_LOGW(TAG, "SIM_GPS 2: waiting for the first real GPS fix, then simulated movement");
+#endif
+  cfg.mapOk = mapOk;
+  cfg.orientation = orient;
+  cfg.recoverStorage = remountSd;   // SD read error on a map screen -> remount and try again
+  for (int i = 0; i < zoomCount; i++) cfg.zooms[i] = zooms[i];
+  cfg.zoomCount = zoomCount;
+  cfg.setZoom = [](void*, uint8_t z) { return openZoom(z) == bhlmap::Status::Ok; };
+  static ui::App app(mapImage, cursor, cfg);
+  app.begin(nowMs(), esp_random());
+  refresh(app.render());   // menu
 
   ESP_LOGI(TAG, "=== start-up done in %d ms: SD %s, map %s, display %s ===", msSince(tStart),
            sdOk ? "OK" : "FAILED", mapOk ? "OK" : "FAILED", displayOk ? "OK" : "FAILED");
   logMemory("after first screen");
-  ESP_LOGI(TAG, "map task stack: %u B unused (of 8192)", (unsigned)uxTaskGetStackHighWaterMark(nullptr));
 
-#if USE_GPS
   gps::Uart gpsUart;
-  if (gpsUart.begin(GPS_UART, PIN_GPS_RX, PIN_GPS_TX, 9600) != ESP_OK) ESP_LOGE(TAG, "GPS UART FAILED");
   gps::Fix fix;
-  double shownLat = lat, shownLon = lon;
-  int64_t lastDraw = esp_timer_get_time();
+#if SIM_GPS
+  SimGps simGps;
 #endif
+  uint32_t lastRefresh = nowMs();
   int64_t lastBeat = esp_timer_get_time();
 
   while (true) {
-#if USE_GPS
-    gpsUart.poll(fix);
-    if (fix.valid) {
-      lat = fix.lat;
-      lon = fix.lon;
+    // 1) keys (all that are waiting, so a fast turn of the encoder gives one redraw)
+    ui::Key key;
+    if (input::get(key, pdMS_TO_TICKS(LOOP_MS))) {
+      do {
+        ESP_LOGI(TAG, "key %s on %s", ui::keyName(key), screenName(app.screen()));
+        app.onKey(key, nowMs());
+      } while (input::get(key, 0));
     }
-    double movedPx = bhlmap::geo::distance(lat, lon, shownLat, shownLon) / bhlmap::geo::metersPerPixel(lat, 14);
-    if (mapOk && (movedPx > 20 || esp_timer_get_time() - lastDraw > REDRAW_SECONDS * 1000000LL)) {
-      drawMapScreen(lat, lon, fix.valid, fix.speedKmh > 1.5f ? fix.courseDeg : -1.0f);
-      shownLat = lat;
-      shownLon = lon;
-      lastDraw = esp_timer_get_time();
+
+    // 2) GPS switched on/off from the menu tile
+    bool fixChanged = false;
+#if SIM_GPS
+    if (app.gpsEnabled() != simGps.running) {
+      simGps.running = app.gpsEnabled();
+      simGps.first = true;
+      if (SIM_GPS == 2) simGps.seeded = false;   // take a fresh real position after GPS ON
+      fix = gps::Fix();
+      ESP_LOGW(TAG, "SIMULATED GPS %s (SIM_GPS %d: %.0f m every %d ms%s)", simGps.running ? "ON" : "OFF", SIM_GPS,
+               SIM_GPS_STEP_M, SIM_GPS_PERIOD_MS, SIM_GPS == 2 ? ", start = first real fix" : "");
     }
-#endif
-    if (esp_timer_get_time() - lastBeat > 10000000LL) {   // heartbeat every 10 s
-      lastBeat = esp_timer_get_time();
-#if USE_GPS
-      ESP_LOGI(TAG, "alive %d s | GPS: %u B, %u sentences, %u bad, fix %s %.6f %.6f, %d sats", msSince(tStart) / 1000,
-               (unsigned)fix.bytes, (unsigned)fix.sentences, (unsigned)fix.checksumErrors, fix.valid ? "YES" : "no",
-               fix.lat, fix.lon, fix.satellites);
-      if (fix.bytes == 0) ESP_LOGW(TAG, "no data from the GPS - check GPS TX -> ESP RX %d and power", PIN_GPS_RX);
+    bool needUart = SIM_GPS == 2 && simGps.running && !simGps.seeded;   // mode 2: waiting for the real fix
 #else
-      ESP_LOGI(TAG, "alive %d s | SD %s, map %s, display %s | free heap %u B", msSince(tStart) / 1000,
-               sdOk ? "OK" : "FAILED", mapOk ? "OK" : "FAILED", displayOk ? "OK" : "FAILED",
-               (unsigned)esp_get_free_heap_size());
+    bool needUart = app.gpsEnabled();
 #endif
+    if (needUart && !gpsUart.running()) {
+      ESP_LOGW(TAG, "GPS ON: UART%d RX %d / TX %d (GPS TX -> ESP RX %d)",
+               (int)GPS_UART, PIN_GPS_RX, PIN_GPS_TX, PIN_GPS_RX);
+      fix = gps::Fix();
+      probeGpsPin();
+      bool uartOk = gpsUart.begin(GPS_UART, PIN_GPS_RX, PIN_GPS_TX, GPS_BAUD) == ESP_OK;
+      if (uartOk && GPS_AUTOBAUD) {
+        static const int RATES[] = {GPS_BAUD, 9600, 38400, 115200, 57600, 4800, 19200};
+        int found = gpsUart.autoBaud(fix, RATES, sizeof(RATES) / sizeof(RATES[0]));
+        if (found) ESP_LOGW(TAG, "GPS talks at %d baud", found);
+        else ESP_LOGE(TAG, "GPS: no NMEA at any baud rate - see the hex dump in the next status line");
+      }
+      if (!uartOk) {
+        ESP_LOGE(TAG, "GPS UART FAILED");
+      } else if (gpsUart.canSend()) {   // energy saving: wake the module, less data, power save mode
+        gpsUart.wake();
+        gpsUart.reduceSentences();
+        gpsUart.setPowerSave(GPS_POWER_SAVE);
+      } else {
+        ESP_LOGW(TAG, "GPS TX wire not configured (PIN_GPS_TX -1): no power saving, module stays on");
+      }
+    } else if (!needUart && gpsUart.running()) {
+      if (GPS_SLEEP_WHEN_OFF && gpsUart.canSend()) gpsUart.sleep();   // module to backup mode (fast fix later)
+      gpsUart.end();
+      ESP_LOGI(TAG, "GPS UART off");
     }
-    vTaskDelay(pdMS_TO_TICKS(200));
+    if (gpsUart.running()) fixChanged = gpsUart.poll(fix);   // real data (mode 0, or mode 2 until the 1st fix)
+#if SIM_GPS
+    if (simGps.running) {
+      if (!simGps.seeded && fix.valid) simGps.seed(fix, nowMs());   // mode 2: first real fix = start point
+      if (simGps.seeded) fixChanged = simGps.update(nowMs(), fix) || fixChanged;
+    }
+#endif
+    if (fixChanged) {
+      ui::GpsState g;
+      g.enabled = true;
+      g.fix = fix.valid;
+      g.lat = fix.lat;
+      g.lon = fix.lon;
+      g.headingDeg = fix.valid && fix.speedKmh > 1.5f ? fix.courseDeg : -1.0f;   // arrow only when moving
+      g.satellites = fix.satellites;
+      app.setGps(g, nowMs());
+    }
+
+    // orientation changed on the EKRAN tile: turn the panel image and remember it
+    if (app.orientation() != orient) {
+      orient = app.orientation();
+      setPanelOrientation(orient);
+      saveOrientation(orient);
+      ESP_LOGI(TAG, "display orientation: %s (saved)", orientName(orient));
+    }
+
+    // 3) timers (Tetris gravity, map redraw after the encoder stops) and the screen
+    app.tick(nowMs());
+    ui::Refresh r = app.render();
+    if (r != ui::Refresh::None) {
+      refresh(r);
+      lastRefresh = nowMs();
+    } else if (displayOk && nowMs() - lastRefresh > PANEL_SLEEP_MS) {
+      display.sleep();   // nothing changes for a while: panel to deep sleep (no-op if already asleep)
+    }
+
+    // 4) heartbeat every 10 s
+    if (esp_timer_get_time() - lastBeat > 10000000LL) {
+      lastBeat = esp_timer_get_time();
+      ESP_LOGI(TAG, "alive %d s | screen %s | SD %s, map %s, display %s | free heap %u B", msSince(tStart) / 1000,
+               screenName(app.screen()), sdOk ? "OK" : "FAILED", mapOk ? "OK" : "FAILED",
+               displayOk ? "OK" : "FAILED", (unsigned)esp_get_free_heap_size());
+      if (gpsUart.running()) {
+        ESP_LOGI(TAG, "GPS: %u B, %u sentences, %u bad, fix %s %.6f %.6f, %d sats", (unsigned)fix.bytes,
+                 (unsigned)fix.sentences, (unsigned)fix.checksumErrors, fix.valid ? "YES" : "no", fix.lat, fix.lon,
+                 fix.satellites);
+        if (fix.bytes == 0) ESP_LOGW(TAG, "no data from the GPS - check GPS TX -> ESP RX %d and power", PIN_GPS_RX);
+        if (fix.bytes > 0 && fix.sentences == 0) {   // data, but not NMEA: show what arrives
+          uint8_t d[32];
+          size_t n = gpsUart.firstBytes(d, sizeof(d));
+          char hex[3 * 32 + 1], txt[32 + 1];
+          for (size_t i = 0; i < n; i++) {
+            static const char H[] = "0123456789ABCDEF";
+            hex[3 * i] = H[d[i] >> 4];
+            hex[3 * i + 1] = H[d[i] & 15];
+            hex[3 * i + 2] = ' ';
+            txt[i] = d[i] >= 32 && d[i] < 127 ? (char)d[i] : '.';
+          }
+          hex[3 * n] = 0;
+          txt[n] = 0;
+          ESP_LOGW(TAG, "GPS sends non-NMEA data at %d baud. First bytes: %s| %s", gpsUart.baud(), hex, txt);
+          ESP_LOGW(TAG, "  (B5 62 = u-blox binary UBX; random bytes = wrong baud rate or noise)");
+        }
+      }
+      ESP_LOGI(TAG, "app task stack: %u B unused (of %d)", (unsigned)uxTaskGetStackHighWaterMark(nullptr),
+               APP_STACK);
+    }
   }
 }
 
@@ -345,15 +670,22 @@ extern "C" void app_main(void) {
   esp_chip_info_t chip;
   esp_chip_info(&chip);
   ESP_LOGI(TAG, "======================================================");
-  ESP_LOGI(TAG, "esp_remote_device - map demo");
+  ESP_LOGI(TAG, "esp_remote_device - menu: navigation / terrain / tetris / GPS");
   ESP_LOGI(TAG, "ESP-IDF %s, chip rev %d, %d core(s)", esp_get_idf_version(), chip.revision, chip.cores);
   ESP_LOGI(TAG, "last reset: %s", resetReasonText(esp_reset_reason()));
-  ESP_LOGI(TAG, "position %.6f, %.6f, USE_GPS %d", POS_LAT, POS_LON, USE_GPS);
+  ESP_LOGI(TAG, "start position %.6f, %.6f (until the first GPS fix)", POS_LAT, POS_LON);
   ESP_LOGI(TAG, "======================================================");
   logMemory("at start");
 
+  esp_err_t nvsErr = nvs_flash_init();   // settings (display orientation)
+  if (nvsErr == ESP_ERR_NVS_NO_FREE_PAGES || nvsErr == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+    nvs_flash_erase();
+    nvsErr = nvs_flash_init();
+  }
+  if (nvsErr != ESP_OK) ESP_LOGW(TAG, "NVS init failed: %s - settings are not saved", esp_err_to_name(nvsErr));
+
   // own task with a bigger stack (map decoding needs more than the default main task stack)
-  BaseType_t ok = xTaskCreate(mapTask, "map", 8192, nullptr, 5, nullptr);
-  if (ok != pdPASS) ESP_LOGE(TAG, "cannot create the map task (out of memory?)");
-  else ESP_LOGI(TAG, "map task started");
+  BaseType_t ok = xTaskCreate(appTask, "app", APP_STACK, nullptr, 5, nullptr);
+  if (ok != pdPASS) ESP_LOGE(TAG, "cannot create the app task (out of memory?)");
+  else ESP_LOGI(TAG, "app task started");
 }

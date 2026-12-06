@@ -185,6 +185,21 @@ MapImage::~MapImage() {
   free(tile_);
 }
 
+bool MapImage::setSize(uint16_t width, uint16_t height) {
+  size_t oldSize = bufferSize();
+  w_ = width;
+  h_ = height;
+  stride_ = (uint16_t)((width + 7) / 8);
+  loaded_ = false;
+  if (frame_ && bufferSize() != oldSize) {   // same size (e.g. 296x128 <-> 128x296): keep the buffer
+    free(frame_);
+    frame_ = nullptr;
+  }
+  if (!frame_ && tile_) return allocate();   // buffer was already allocated before: allocate again
+  if (frame_) clear();
+  return true;
+}
+
 bool MapImage::allocate() {
   if (!frame_) frame_ = (uint8_t*)malloc(bufferSize());
   if (!tile_) tile_ = (uint8_t*)malloc(TILE_BYTES);

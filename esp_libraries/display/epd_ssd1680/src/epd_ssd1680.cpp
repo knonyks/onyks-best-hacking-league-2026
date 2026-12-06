@@ -60,8 +60,9 @@ esp_err_t Ssd1680::begin(const Pins& pins, bool rotate180) {
   }
 
   panel_ = (uint8_t*)heap_caps_malloc(PANEL_BYTES, MALLOC_CAP_DMA);
-  if (!panel_) {
-    ESP_LOGE(TAG, "out of DMA memory for the panel buffer (%d B)", PANEL_BYTES);
+  prev_ = (uint8_t*)heap_caps_malloc(PANEL_BYTES, MALLOC_CAP_DMA);
+  if (!panel_ || !prev_) {
+    ESP_LOGE(TAG, "out of DMA memory for the panel buffers (2 x %d B)", PANEL_BYTES);
     return ESP_ERR_NO_MEM;
   }
   ESP_LOGI(TAG, "init OK, BUSY pin is now %d (0 = idle)", gpio_get_level((gpio_num_t)pins.busy));
@@ -90,6 +91,11 @@ esp_err_t Ssd1680::waitBusy(int timeoutMs) {
   }
   ESP_LOGD(TAG, "BUSY released after %d ms", waited);
   return ESP_OK;
+}
+
+void Ssd1680::ramStart() {
+  command(0x4E); data1(0x00);                      // RAM X counter
+  command(0x4F); data1(0x00); data1(0x00);         // RAM Y counter
 }
 
 void Ssd1680::command(uint8_t cmd) {
@@ -152,7 +158,7 @@ esp_err_t Ssd1680::show(const uint8_t* image) {
     return ESP_ERR_INVALID_STATE;
   }
   int64_t t0 = esp_timer_get_time();
-  landscapeToPanel(image, panel_, rotate180_);
+  convert(image);
 
   esp_err_t err = initPanel();                     // the panel sleeps between refreshes
   if (err != ESP_OK) return err;
@@ -160,8 +166,7 @@ esp_err_t Ssd1680::show(const uint8_t* image) {
 
   command(0x24);                                   // black/white RAM
   data(panel_, PANEL_BYTES);
-  command(0x4E); data1(0x00);
-  command(0x4F); data1(0x00); data1(0x00);
+  ramStart();
   command(0x26);                                   // "previous" RAM (same image)
   data(panel_, PANEL_BYTES);
 
@@ -181,7 +186,61 @@ esp_err_t Ssd1680::show(const uint8_t* image) {
 
   command(0x10);                                   // deep sleep (woken by reset next time)
   data1(0x01);
+  asleep_ = true;
+  if (err == ESP_OK) {
+    memcpy(prev_, panel_, PANEL_BYTES);
+    hasPrev_ = true;
+  }
   return err;
+}
+
+esp_err_t Ssd1680::showPartial(const uint8_t* image) {
+  if (!spi_ || !panel_) {
+    ESP_LOGE(TAG, "showPartial() before a successful begin()");
+    return ESP_ERR_INVALID_STATE;
+  }
+  if (!hasPrev_) return show(image);               // nothing to compare with yet
+  int64_t t0 = esp_timer_get_time();
+  convert(image);
+
+  esp_err_t err;
+  if (asleep_) {
+    err = initPanel();
+    if (err != ESP_OK) return err;
+    asleep_ = false;
+  }
+  command(0x3C);                                   // border: keep as it is (no flashing)
+  data1(0x80);
+  ramStart();
+  command(0x26);                                   // "previous" RAM = what is on the screen now
+  data(prev_, PANEL_BYTES);
+  ramStart();
+  command(0x24);                                   // new image
+  data(panel_, PANEL_BYTES);
+
+  command(0x22);                                   // partial update (display mode 2)
+  data1(EPD_PARTIAL_UPDATE_CTRL);
+  command(0x20);
+  int64_t t1 = esp_timer_get_time();
+  err = waitBusy(5000);
+  int64_t t2 = esp_timer_get_time();
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "partial refresh did not finish (BUSY timeout)");
+    asleep_ = true;                                // force a full re-init next time
+    return err;
+  }
+  memcpy(prev_, panel_, PANEL_BYTES);
+  ESP_LOGI(TAG, "partial refresh done: transfer %d ms, refresh %d ms", (int)((t1 - t0) / 1000),
+           (int)((t2 - t1) / 1000));
+  return ESP_OK;
+}
+
+void Ssd1680::sleep() {
+  if (!spi_ || asleep_) return;
+  command(0x10);                                   // deep sleep
+  data1(0x01);
+  asleep_ = true;
+  ESP_LOGD(TAG, "panel asleep");
 }
 
 }  // namespace epd

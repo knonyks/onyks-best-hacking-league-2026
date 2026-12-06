@@ -54,8 +54,8 @@ class MapCursor {
   void fillTriangle(float x0, float y0, float x1, float y1, float x2, float y2, bool black);
 
   // Text with the built-in 5x7 font (digits, space . - : / m k and capital letters A-Z),
-  // black on a white box. scale = 1, 2, ... Returns the width in pixels.
-  int16_t text(int16_t x, int16_t y, const char* str, uint8_t scale = 1);
+  // black on a white box (inverse = white on a black box). scale = 1, 2, ... Returns the width in pixels.
+  int16_t text(int16_t x, int16_t y, const char* str, uint8_t scale = 1, bool inverse = false);
   static int16_t textWidth(const char* str, uint8_t scale = 1);
 
  private:
