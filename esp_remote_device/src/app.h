@@ -53,6 +53,15 @@ struct GpsState {
   float hdop = 0;            // 0 = unknown
 };
 
+// Barometer (BMP280): pressure, altitude and the 3 h trend (falling fast = storm coming).
+struct BaroState {
+  bool valid = false;
+  float hPa = 0, tempC = 0, altM = 0;
+  bool hasTrend = false;     // >= 1 h of history
+  float change3h = 0;        // hPa per 3 h, negative = falling
+};
+static const float STORM_DROP_HPA = 3.0f;   // fall per 3 h that warns of a storm
+
 // Where "my position" comes from (in order of preference).
 enum class PosSource : uint8_t { Gps, Lora, Last };
 
@@ -100,6 +109,7 @@ class App {
   void setGps(const GpsState& gps, uint32_t nowMs);
   // After LoRa packets: the trilateration result (valid or not) and the time of cfg.lora (us).
   void setLora(const bunker::Position& pos, int64_t nowUs);
+  void setBaro(const BaroState& baro);
 
   // GPS switch from the menu tile - the caller starts/stops the GPS UART accordingly.
   bool gpsEnabled() const { return gpsOn_; }
@@ -189,6 +199,12 @@ class App {
   int64_t loraNowUs_ = 0;
   int drawnLoraBeacons_ = -1, drawnLoraIncidents_ = -1;
   bool drawnLoraValid_ = false;
+
+  // barometer
+  BaroState baro_;
+  float drawnHPa_ = 0;
+  bool drawnBaroValid_ = false, drawnTrend_ = false;
+  int drawnTrendBucket_ = 0;   // trend in 0.5 hPa steps (redraw when it changes)
 
   // map view
   double viewLat_ = 0, viewLon_ = 0;

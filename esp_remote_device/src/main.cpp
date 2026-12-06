@@ -40,6 +40,7 @@
 #include "sdmmc_cmd.h"
 
 #include "app.h"
+#include "baro_bmp280.h"
 #include "bunker_proto.h"
 #include "bunker_radio.h"
 #include "epd_ssd1680.h"
@@ -99,6 +100,9 @@
 // LoRa bunkers (RX only; the beacons are other devices using the same library): shown on the map,
 // position from them when GPS has none
 #define USE_LORA 1
+#define USE_BARO 1               // barometer BMP280 on I2C (pins.h): pressure, altitude, storm warning on the map
+#define BARO_READ_MS 2000
+#define SEA_LEVEL_HPA 1013.25f   // for the altitude; set today's sea-level pressure for metre accuracy
 #define LORA_RSSI_AT_1M (-40.0)  // propagation model - CALIBRATE (RSSI at 1 m [dBm])
 #define LORA_PATH_LOSS_N (2.7)   // path loss exponent (2 = open space, 3-4 = buildings / underground)
 #define MAX_PARTIALS 8           // full refresh after this many fast ones (removes ghosting)
@@ -534,6 +538,14 @@ static void appTask(void*) {
     ESP_LOGI(TAG, "LoRa receiver: %s", loraOk ? "listening" : "FAILED - bunkers not shown");
   }
 #endif
+#if USE_BARO
+  static Bmp280 baro;
+  bool baroOk = baro.begin(PIN_I2C_SDA, PIN_I2C_SCL);
+  ESP_LOGI(TAG, "barometer: %s", baroOk ? "OK" : "NOT FOUND - no pressure / altitude on the map");
+  static PressureTrend baroTrend;
+  ui::BaroState baroState;
+  uint32_t lastBaroMs = 0;
+#endif
   logMemory("after init");
 
   ui::Config cfg;
@@ -706,6 +718,25 @@ static void appTask(void*) {
     }
 #endif
 
+#if USE_BARO
+    // barometer: pressure, altitude, 3 h trend -> map labels
+    if (baroOk && nowMs() - lastBaroMs >= BARO_READ_MS) {
+      lastBaroMs = nowMs();
+      float hPa, tempC;
+      if (baro.read(hPa, tempC)) {
+        baroTrend.add(hPa, nowMs());
+        baroState.valid = true;
+        baroState.hPa = hPa;
+        baroState.tempC = tempC;
+        baroState.altM = Bmp280::altitudeM(hPa, SEA_LEVEL_HPA);
+        baroState.hasTrend = baroTrend.change3h(baroState.change3h);
+      } else {
+        baroState.valid = false;
+      }
+      app.setBaro(baroState);
+    }
+#endif
+
     // 3) timers (Tetris gravity, map redraw after the encoder stops) and the screen
     app.tick(nowMs());
 
@@ -740,6 +771,14 @@ static void appTask(void*) {
       ESP_LOGI(TAG, "alive %d s | screen %s | SD %s, map %s, display %s | free heap %u B", msSince(tStart) / 1000,
                screenName(app.screen()), sdOk ? "OK" : "FAILED", mapOk ? "OK" : "FAILED",
                displayOk ? "OK" : "FAILED", (unsigned)esp_get_free_heap_size());
+#if USE_BARO
+      if (baroState.valid)
+        ESP_LOGI(TAG, "baro: %.2f hPa, %.1f C, altitude ~%.0f m, trend %s%.1f hPa/3h%s", baroState.hPa,
+                 baroState.tempC, baroState.altM, baroState.hasTrend ? "" : "(not yet) ", baroState.change3h,
+                 baroState.hasTrend && baroState.change3h <= -ui::STORM_DROP_HPA ? " - STORM WARNING" : "");
+      else if (baroOk)
+        ESP_LOGW(TAG, "baro: no reading");
+#endif
       if (gpsUart.running()) {
         ESP_LOGI(TAG, "GPS: %u B, %u sentences, %u bad, fix %s %.6f %.6f, %d sats, quality %d, HDOP %.1f%s",
                  (unsigned)fix.bytes, (unsigned)fix.sentences, (unsigned)fix.checksumErrors,

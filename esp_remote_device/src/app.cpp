@@ -381,6 +381,16 @@ void App::setLora(const bunker::Position& pos, int64_t nowUs) {
   if (redraw) request(Refresh::Partial);
 }
 
+void App::setBaro(const BaroState& baro) {
+  baro_ = baro;
+  if (!isMap() || !cfg_.mapOk || panAt_ || overlay_) return;
+  // e-paper: redraw only for a visible change (1 hPa ~ 8 m of altitude), not for sensor noise
+  int bucket = baro.hasTrend ? (int)lroundf(baro.change3h * 2.0f) : 0;
+  if (baro.valid != drawnBaroValid_ || baro.hasTrend != drawnTrend_ || bucket != drawnTrendBucket_ ||
+      (baro.valid && fabsf(baro.hPa - drawnHPa_) >= 1.0f))
+    request(Refresh::Partial);
+}
+
 // Bunkers (square + number), their incidents (cross + name) and - with fewer than 3 bunkers,
 // when there is no position yet - a circle at the estimated distance around each bunker.
 void App::drawLora() {
@@ -639,6 +649,22 @@ void App::drawMap() {
     if (loraPos_.valid && !fix) snprintf(line, sizeof(line), "LORA: POZYCJA Z %d", n);
     else snprintf(line, sizeof(line), "LORA: %d BUNKR%s", n, n == 1 ? "" : (n >= 2 && n <= 4) ? "Y" : "OW");
     gfx_.text(3, 47, line);
+  }
+  // barometer (the font has no '+': rising / falling in words). Short lines: in portrait the compass is on the right.
+  drawnBaroValid_ = baro_.valid;
+  drawnTrend_ = baro_.hasTrend;
+  drawnTrendBucket_ = baro_.hasTrend ? (int)lroundf(baro_.change3h * 2.0f) : 0;
+  if (baro_.valid) {
+    drawnHPa_ = baro_.hPa;
+    snprintf(line, sizeof(line), "%d HPA %d m", (int)lroundf(baro_.hPa), (int)lroundf(baro_.altM));
+    gfx_.text(3, 58, line);
+    if (baro_.hasTrend) {
+      float c = baro_.change3h;
+      if (fabsf(c) < 0.5f) snprintf(line, sizeof(line), "CISN. STALE");
+      else snprintf(line, sizeof(line), "%s %.1f/3H", c < 0 ? "SPADA" : "ROSNIE", fabsf(c));
+      gfx_.text(3, 69, line);
+      if (c <= -STORM_DROP_HPA) gfx_.text(3, 80, "UWAGA: BURZA");
+    }
   }
 
   int16_t by = img_.height() - 10;

@@ -21,7 +21,7 @@
 #define PIN_LORA_RST -1  // not connected (no free output pin; the SX1278 has a pull-up on RESET)
 #define LORA_SPI_HOST SPI3_HOST
 
-// ---------------------------------------------------------------- I2C: accelerometer & gyro
+// ---------------------------------------------------------------- I2C: barometer BMP280 (address 0x76 / 0x77)
 #define PIN_I2C_SDA 21
 #define PIN_I2C_SCL 22
 

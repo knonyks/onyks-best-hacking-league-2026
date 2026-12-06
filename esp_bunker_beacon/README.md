@@ -20,8 +20,27 @@ ESP32 DevKit + SX1278 (433 MHz) – podłączone tak samo jak w odbiorniku:
 | GPIO36 | DIO0 (koniec nadawania – **wymagane**) |
 | –      | RST niepodłączony |
 | GPIO2  | dioda LED płytki – świeci podczas nadawania (`PIN_LED -1` = brak) |
+| GPIO21 | OLED 1,3" SH1106 – SDA (I2C, adres 0x3C) |
+| GPIO22 | OLED 1,3" SH1106 – SCL |
+
+Zasilanie: USB 5 V (zasilacz / powerbank) – to samo złącze służy do konfiguracji z konsoli.
 
 Piny: `include/pins.h`. **Antena musi być podłączona** przed nadawaniem (bez niej można uszkodzić SX1278).
+
+## Ekran OLED
+
+```
+BUNKIER 2      radio OK      <- w czasie nadawania: NADAJE (odwrócone kolory)
+52.216500 21.015000
+TX 12 bl 0 za 4s             <- wysłane ramki, błędy, odliczanie do następnej
+ZAGROZENIA: 2
+1 OGIEN  +120E   -35N
+2 WODA    -40E  +210N
+```
+
+Odświeżany co 1 s i po każdej komendzie. Bez wyświetlacza bunkier działa normalnie (w logu `no OLED`).
+SSD1306 0,96": `OLED_COL_OFFSET 0` w `src/main.cpp`; `USE_OLED 0` wyłącza ekran.
+Obraz do góry nogami (wyświetlacz zamontowany odwrotnie): `OLED_FLIP_180` (domyślnie 1, czyli obrócony).
 
 ## Wgranie i konfiguracja
 

@@ -18,8 +18,8 @@ Definicje w kodzie: `esp_remote_device/include/pins.h` (przy zmianie pinów popr
 | GPIO5  | LoRa | CS (VSPI) |
 | GPIO36 | LoRa | DIO0 (VP, tylko wejście) |
 | –      | LoRa | RST niepodłączony (wewnętrzne podciąganie w SX1278) |
-| GPIO21 | Accel & Gyro | SDA |
-| GPIO22 | Accel & Gyro | SCL |
+| GPIO21 | Barometr BMP280 | SDA (I2C, adres 0x76 / 0x77) |
+| GPIO22 | Barometr BMP280 | SCL |
 | GPIO35 | GPS | ESP RX ← GPS TX (UART2) |
 | GPIO2  | GPS | ESP TX → GPS RX (UART2) – oszczędzanie energii (tryb Power Save, uśpienie modułu) |
 | GPIO27 | Enkoder | A (CLK) |
@@ -94,6 +94,11 @@ Kafelki opcji (obrót = wybór, klik = OK, przytrzymanie = zamknij, przycisk 1 =
   sztuczną pozycję – start w `POS_LAT/POS_LON`, co `SIM_GPS_PERIOD_MS` (3 s) przesunięcie o `SIM_GPS_STEP_M`
   (30 m) w kierunku `SIM_GPS_HEADING` (315° = w stronę celu), opcjonalnie skręt `SIM_GPS_TURN_DEG`.
   Domyślnie `SIM_GPS 0` (prawdziwy GPS), a GPS jest włączony od startu (`GPS_ON_AT_START 1`).
+- **Barometr BMP280** (`USE_BARO 1` w `src/main.cpp`): na mapie ciśnienie i wysokość (`1008 HPA 112 m`), po godzinie
+  trend z 3 h (`SPADA 3.4/3H`, `ROSNIE ...`, `CISN. STALE`); spadek ≥ 3 hPa / 3 h = `UWAGA: BURZA`. Wysokość
+  z atmosfery standardowej – dokładniej po wpisaniu dzisiejszego ciśnienia na poziomie morza w `SEA_LEVEL_HPA`.
+  W logu co 10 s: `baro: ... hPa, ... C, altitude ... m, trend ...`. Bez barometru urządzenie działa normalnie.
+- **Zasilanie odbiornika**: akumulator Li-ion → moduł ładowania → przetwornica step-up 5 V (czytnik SD wymaga 5 V).
 - **Źródło pozycji** (kolejność): GPS → trilateracja LoRa (≥ 3 bunkry) → ostatnia pewna pozycja.
   Fix GPS wygasa po `GPS_FIX_TIMEOUT_MS` (5 s) bez ważnej ramki RMC (moduł milczy / zagłuszony).
 - **Zakłócanie / fałszowanie GPS**: fix GPS jest uznawany za niepewny (`GPS ZAKLOCONY` na mapie i kafelku GPS,

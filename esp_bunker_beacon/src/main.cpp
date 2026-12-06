@@ -11,6 +11,8 @@
 // setIncidents() (or addIncident()) instead.
 //
 // All bunkers must send with the same power: the receiver turns RSSI into distance with one model.
+//
+// OLED 1.3" SH1106 (I2C, pins.h): bunker id, position, frames sent, time to the next frame and the incidents.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -29,6 +31,7 @@
 
 #include "bunker_proto.h"
 #include "bunker_radio.h"
+#include "oled_sh1106.h"
 #include "pins.h"
 
 // ---------------------------------------------------------------- settings
@@ -45,6 +48,10 @@
 #define RADIO_RETRY_MS 10000     // radio init failed: try again this often
 #define CONSOLE_UART UART_NUM_0  // USB serial
 #define TASK_STACK 6144
+#define USE_OLED 1               // 0 = no display
+#define OLED_COL_OFFSET 2        // 2 = SH1106 1.3", 0 = SSD1306 0.96"
+#define OLED_FLIP_180 1          // 1 = image upside down (display soldered the other way round), 0 = normal
+#define OLED_REFRESH_MS 1000     // countdown to the next frame
 
 static const char* TAG = "beacon";
 
@@ -63,6 +70,8 @@ static bunker::RadioConfig radioCfg;   // 433 MHz, BW 125 kHz, SF9, CR 4/7, 10 d
 static uint8_t seq = 0;
 static uint32_t sent = 0, failed = 0;
 static bool sendNow = false;
+static Oled oled;
+static uint32_t nextTxMs = 0;   // time of the next frame (for the countdown on the OLED)
 
 static uint32_t nowMs() { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -143,6 +152,43 @@ void setIncidents(const bunker::Incident* inc, uint8_t count) {
   saveSettings();
 }
 
+// ---------------------------------------------------------------- OLED
+// 21 characters x 8 lines:
+//   BUNKIER 2     [radio]      <- inverted while sending
+//   52.2165000 21.0150000
+//   TX 123  bledy 0  za 4s
+//   ZAGROZENIA: 2
+//   1 OGIEN  +120E  -35N  ...
+static void drawOled(bool transmitting) {
+  if (!oled.ok()) return;
+  char line[32];
+  oled.clear();
+  snprintf(line, sizeof(line), "BUNKIER %u", cfg.id);
+  oled.print(0, 0, line);
+  const char* state = transmitting ? "NADAJE" : radio.ok() ? "radio OK" : "BRAK LORA";
+  oled.print(Oled::COLS - (int)strlen(state), 0, state, transmitting || !radio.ok());
+  snprintf(line, sizeof(line), "%.6f %.6f", cfg.latE7 / 1e7, cfg.lonE7 / 1e7);
+  oled.print(0, 1, line);
+  int32_t left = (int32_t)(nextTxMs - nowMs());
+  if (left < 0) left = 0;
+  snprintf(line, sizeof(line), "TX %u bl %u za %ds", (unsigned)sent, (unsigned)failed, (int)((left + 999) / 1000));
+  oled.print(0, 2, line);
+  snprintf(line, sizeof(line), "ZAGROZENIA: %u", cfg.nInc);
+  oled.print(0, 3, line, cfg.nInc > 0);
+  const int listRows = Oled::ROWS - 4;
+  for (int k = 0; k < cfg.nInc && k < listRows; k++) {
+    if (k == listRows - 1 && cfg.nInc > listRows) {
+      snprintf(line, sizeof(line), "... i %d wiecej", cfg.nInc - (listRows - 1));
+    } else {
+      const bunker::Incident& in = cfg.inc[k];
+      snprintf(line, sizeof(line), "%d %-5s %+5dE %+5dN", k + 1, bunker::incidentShort(in.type), in.dx_m, in.dy_m);
+    }
+    oled.print(0, 4 + k, line);
+  }
+  if (cfg.nInc == 0) oled.print(0, 5, "brak - bezpiecznie");
+  oled.show();
+}
+
 // ---------------------------------------------------------------- radio
 static bool startRadio() {
   bunker::RadioPins p = {PIN_VSPI_SCK, PIN_VSPI_MISO, PIN_VSPI_MOSI, PIN_LORA_CS,
@@ -157,6 +203,7 @@ static void led(bool on) {
 static void sendFrame() {
   uint8_t frame[bunker::MAX_PAYLOAD];
   size_t len = bunker::buildFrame(frame, cfg.id, seq, cfg.latE7, cfg.lonE7, cfg.inc, cfg.nInc);
+  drawOled(true);
   led(true);
   int64_t t0 = esp_timer_get_time();
   int16_t state = radio.transmit(frame, len);
@@ -311,6 +358,7 @@ static void pollConsole() {
         len = 0;
         command(line);
         fflush(stdout);
+        drawOled(false);   // settings may have changed
       } else if ((ch == 8 || ch == 127) && len > 0) {   // backspace
         len--;
       } else if (ch >= 32 && ch < 127 && len < sizeof(line) - 1) {
@@ -329,6 +377,9 @@ static void beaconTask(void*) {
   esp_err_t err = uart_driver_install(CONSOLE_UART, 256, 0, 0, nullptr, 0);   // console input
   if (err != ESP_OK) ESP_LOGE(TAG, "console input not available: %s", esp_err_to_name(err));
 
+#if USE_OLED
+  oled.begin(PIN_I2C_SDA, PIN_I2C_SCL, 0, OLED_COL_OFFSET, OLED_FLIP_180);
+#endif
   bool radioOk = startRadio();
   uint32_t lastTry = nowMs();
   seq = (uint8_t)esp_random();
@@ -337,9 +388,15 @@ static void beaconTask(void*) {
   fflush(stdout);
 
   uint32_t next = nowMs() + 500;   // first frame soon after the start
+  nextTxMs = next;
+  uint32_t lastOled = 0;
   while (true) {
     pollConsole();
     uint32_t now = nowMs();
+    if (now - lastOled >= OLED_REFRESH_MS) {
+      lastOled = now;
+      drawOled(false);
+    }
     if (!radioOk) {
       if (now - lastTry >= RADIO_RETRY_MS) {
         lastTry = now;
@@ -350,6 +407,9 @@ static void beaconTask(void*) {
       sendNow = false;
       sendFrame();
       next = nowMs() + effectivePeriodMs() + esp_random() % (JITTER_MS + 1);
+      nextTxMs = next;
+      drawOled(false);
+      lastOled = nowMs();
     }
     vTaskDelay(pdMS_TO_TICKS(20));
   }
