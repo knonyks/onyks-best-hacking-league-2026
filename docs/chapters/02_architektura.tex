@@ -1,0 +1,144 @@
+\chapter{Zasada działania}\label{ch:architektura}
+
+\section{Działanie krok po kroku}
+
+\begin{enumerate}
+  \item \textbf{Schron zna siebie.} Każdy schron ma zapisane w~pamięci flash swoje ID (1--255), pozycję
+        geograficzną i~listę do 16 zagrożeń w~okolicy. Ustawia się je przez port szeregowy; docelowo listę
+        zagrożeń uzupełniają czujniki schronu.
+  \item \textbf{Schron nadaje.} Co ok.\ \SI{5}{s} (plus losowo \SIrange{0}{1}{s}, żeby schrony nie nadawały
+        stale w~tej samej chwili) wysyła przez LoRa \SI{433}{MHz} krótką ramkę: ID, pozycja, zagrożenia
+        (typ oraz przesunięcie w~metrach na wschód i~północ). Pilnuje limitu 10\,\% czasu nadawania.
+  \item \textbf{Odbiornik słucha.} Odbiornik użytkownika dekoduje ramki, pamięta do 8 schronów i~mierzy siłę
+        sygnału (RSSI) każdego pakietu. Z~mediany 7 ostatnich pomiarów szacuje odległość do schronu.
+  \item \textbf{Mapa.} Na ekranie e-papierowym rysuje mapę offline z~karty SD (drogi lub poziomice), na niej
+        schrony (kwadrat \code{B1}, \code{B2}, \ldots), zagrożenia (krzyżyk \code{OGIEN}, \code{GAZ},
+        \code{WODA}, \code{TUNEL}), pozycję użytkownika (strzałka) i~kierunek do celu (kompas).
+  \item \textbf{Pozycja.} Pozycja pochodzi z~GPS, a~gdy GPS jest zagłuszony lub fałszowany -- z~trilateracji
+        RSSI co najmniej trzech schronów (sekcja~\ref{sec:zrodlo-pozycji}).
+  \item \textbf{Pogoda.} Barometr mierzy ciśnienie i~wysokość, a~z~historii trzech godzin wylicza trend;
+        szybki spadek ciśnienia daje ostrzeżenie \code{UWAGA: BURZA}.
+  \item \textbf{Obsługa.} Wszystko obsługuje się jednym enkoderem obrotowym (obrót, klik, przytrzymanie)
+        i~dwoma przyciskami. E-papier zużywa prąd tylko przy zmianie obrazu.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{figures/screen_nav.png}
+\caption{Ekran odbiornika: mapa, pozycja (strzałka), cel (flaga i~kompas), schrony B1--B3 z~zagrożeniami, barometr}
+\end{figure}
+
+\section{Elementy i przepływ danych}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=onyks, rounded corners=3pt, fill=onyks!6, minimum width=2.6cm, minimum height=0.9cm, align=center},
+  dev/.style={draw=onyks, thick, rounded corners=5pt, inner sep=8pt},
+  arr/.style={-{Stealth[length=2.5mm]}, thick, onyks},
+  radio/.style={-{Stealth[length=2.5mm]}, thick, accent, dashed},
+]
+% schrony
+\node[box] (b1) at (0,3.0) {Schron B1\\\scriptsize ESP32 + SX1278 + OLED};
+\node[box] (b2) at (0,1.5) {Schron B2};
+\node[box] (b3) at (0,0.0) {Schron B3};
+\node[font=\scriptsize, align=center, text=onyks] at (0,-0.9) {konsola USB:\\ID, pozycja, zagrożenia};
+
+% odbiornik
+\node[box] (lora) at (5.2,2.6) {LoRa RX\\\scriptsize SX1278, SPI3};
+\node[box] (gps)  at (5.2,1.3) {GPS\\\scriptsize NEO-8M, UART2};
+\node[box] (baro) at (5.2,0.0) {Barometr\\\scriptsize BMP280, I\textsuperscript{2}C};
+\node[box, minimum width=3.0cm, minimum height=2.6cm, fill=accent!8] (esp) at (9.0,1.3) {ESP32\\[2pt]\code{ui::App}\\\scriptsize źródło pozycji\\\scriptsize mapa, menu};
+\node[box] (sd)   at (12.6,2.6) {Karta SD\\\scriptsize mapy \code{.bin}};
+\node[box] (epd)  at (12.6,1.3) {E-papier 2,9''\\\scriptsize SSD1680};
+\node[box] (in)   at (12.6,0.0) {Enkoder\\+ 2 przyciski};
+
+\begin{scope}[on background layer]
+\node[dev, fit=(lora)(gps)(baro)(esp)(sd)(epd)(in), label={[text=onyks,font=\bfseries]above:Odbiornik użytkownika}] {};
+\end{scope}
+
+\draw[radio] (b1) -- (lora);
+\node[font=\scriptsize, accent] at (2.75,3.55) {LoRa 433 MHz};
+\draw[radio] (b2) -- (lora);
+\draw[radio] (b3) -- (lora);
+\node[font=\scriptsize, accent, align=center] (sat) at (2.45,-1.0) {satelity\\GNSS};
+\draw[radio] (sat) -- (gps);
+\draw[arr] (lora) -- (esp);
+\draw[arr] (gps) -- (esp);
+\draw[arr] (baro) -- (esp);
+\draw[arr] (sd) -- (esp);
+\draw[arr] (esp) -- (epd);
+\draw[arr] (in) -- (esp);
+\end{tikzpicture}
+\caption{Architektura systemu ONYKS}
+\label{fig:architektura}
+\end{figure}
+
+Schrony nadają cyklicznie ramki protokołu \emph{Schron LoRa} (sekcja~\ref{sec:protokol}). Odbiornik tylko
+słucha -- nie wysyła nic przez radio, więc liczba odbiorników jest nieograniczona i~nie zajmują one pasma.
+Wspólna biblioteka \file{bunker_lora} zapewnia, że obie strony mają ten sam format ramki i~te same parametry
+radia.
+
+\section{Odbiornik: warstwy oprogramowania}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\small,
+  layer/.style={draw=onyks, fill=onyks!5, minimum height=0.85cm, align=center, inner sep=3pt, text width=#1},
+  layer/.default=14.1cm]
+\node[layer] (main) at (0,3.0) {\code{main.cpp} -- start sprzętu, pętla główna, GPS / LoRa / barometr $\rightarrow$ \code{ui::App}, odświeżanie e-papieru};
+\node[layer] (app) at (0,1.9) {\code{app.cpp} (\code{ui::App}) -- ekrany, menu, kafelki opcji, źródło pozycji, wykrywanie zakłóceń GPS \quad|\quad \code{tetris.cpp} \quad|\quad \code{input.cpp}};
+\node[layer=3.2cm] (t) at (-5.35,0.75) {\code{map_tiles}\\\scriptsize obraz mapy};
+\node[layer=3.2cm] (c) at (-1.8,0.75) {\code{map_cursor}\\\scriptsize znaczniki, tekst};
+\node[layer=3.2cm] (l) at (1.75,0.75) {\code{bunker_lora}\\\scriptsize protokół, trilateracja};
+\node[layer=3.2cm] (g) at (5.3,0.75) {\code{gps_nmea}\\\scriptsize NMEA, UBX};
+\node[layer] (e) at (0,-0.35) {\code{epd_ssd1680} (e-papier) \quad|\quad \code{baro_bmp280} \quad|\quad \code{sd_probe} \quad|\quad RadioLib 8};
+\node[layer] (idf) at (0,-1.45) {ESP-IDF 5.5: FreeRTOS, SPI master, UART, I\textsuperscript{2}C master, FATFS, NVS, GPIO / przerwania};
+\end{tikzpicture}
+\caption{Warstwy oprogramowania odbiornika}
+\end{figure}
+
+Klasa \code{ui::App} nie zna sprzętu: dostaje zdarzenia klawiszy, stan GPS, wynik trilateracji LoRa
+i~odczyt barometru, a~zwraca informację, czy i~jak odświeżyć ekran. Rysuje wyłącznie do bufora obrazu
+\code{bhlmap::MapImage} (\num{4736} B, 1 bit na piksel). Dzięki temu ten sam kod działa w~symulatorze na PC.
+
+\section{Wybór źródła pozycji}\label{sec:zrodlo-pozycji}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\small, node distance=0.55cm and 1.2cm,
+  dec/.style={diamond, draw=onyks, fill=onyks!5, aspect=2.6, inner sep=1pt, align=center, text width=3.1cm},
+  res/.style={draw=onyks, rounded corners=3pt, fill=accent!10, align=center, minimum height=0.8cm, text width=3.6cm},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, onyks}]
+\node[dec] (d1) {GPS włączony\\i~ma aktualny fix?};
+\node[dec, below=of d1] (d2) {fix wiarygodny?\\\scriptsize (brak skoku, zgodny z~LoRa)};
+\node[res, right=of d2] (gps) {\textbf{1. GPS}\\\scriptsize strzałka = kierunek ruchu};
+\node[dec, below=of d2] (d3) {trilateracja\\z~$\geq 3$ schronów?};
+\node[res, right=of d3] (lora) {\textbf{2. LoRa}\\\scriptsize \code{LORA: POZYCJA Z n}};
+\node[res, below=of d3] (last) {\textbf{3. Ostatnia pewna pozycja}\\\scriptsize (na starcie: \code{POS_LAT/LON})};
+\draw[arr] (d1) -- node[left]{tak} (d2);
+\draw[arr] (d2) -- node[above]{tak} (gps);
+\draw[arr] (d2) -- node[left]{nie: \code{GPS ZAKLOCONY}} (d3);
+\draw[arr] (d1.west) -- ++(-1.2,0) |- node[pos=0.25,left]{nie} (d3.west);
+\draw[arr] (d3) -- node[above]{tak} (lora);
+\draw[arr] (d3) -- node[left]{nie} (last);
+\end{tikzpicture}
+\caption{Kolejność źródeł pozycji (\code{ui::App::positionSource()})}
+\label{fig:zrodlo}
+\end{figure}
+
+GPS uznaje się za \emph{podejrzany} (zagłuszanie lub fałszowanie), gdy:
+\begin{enumerate}
+  \item pozycja \emph{skoczyła}: odległość $d$ między kolejnymi fixami spełnia $d > \SI{50}{m}$
+        i~$d > v_{\max}\cdot\max(\Delta t, \SI{1}{s})$, gdzie $v_{\max} = \SI{70}{m/s}$ (ok.\ \SI{250}{km/h});
+        stan trwa wtedy \SI{30}{s} (\code{GPS_SUSPECT_HOLD_MS}), albo
+  \item pozycja z~GPS różni się od pozycji z~trilateracji LoRa o~więcej niż \SI{300}{m}
+        (\code{GPS_LORA_MAX_DIFF_M}; próg jest celowo duży, bo pozycja z~RSSI jest zgrubna).
+\end{enumerate}
+Fix wygasa także, gdy przez \SI{5}{s} nie przyjdzie żadna ważna ramka RMC (\code{GPS_FIX_TIMEOUT_MS}) --
+parser NMEA trzyma ostatnią pozycję, więc bez tego limitu zagłuszony moduł \emph{zamroziłby} pozycję.
+Podejrzany GPS nie daje ani pozycji, ani kierunku; na mapie i~na kafelku GPS pojawia się
+\code{GPS ZAKLOCONY}, a~w~logu \code{GPS SUSPECTED} wraz z~odległością GPS--LoRa, HDOP i~liczbą satelitów.
+
+\screen[0.62]{screen_nav_gps_suspect.png}{GPS sfałszowany (\SI{2,6}{km} od pozycji z~schronów): napis \code{GPS ZAKLOCONY}, pozycja z~trilateracji LoRa}

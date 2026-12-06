@@ -261,8 +261,13 @@ void App::onKey(Key k, uint32_t nowMs) {
           follow_ = false;
         }
         panAt_ = nowMs ? nowMs : 1;   // redraw once the encoder stops (see tick)
-      } else if (k == Key::Press || k == Key::Hold) {
+      } else if (k == Key::Press) {
         openOptions();
+      } else if (k == Key::Hold) {   // shortcut: change the encoder mode without the options menu
+        if (encMode_ == EncMode::Horizontal) encMode_ = EncMode::Vertical;
+        else if (encMode_ == EncMode::Vertical && cfg_.zoomCount > 1) encMode_ = EncMode::Zoom;
+        else encMode_ = EncMode::Horizontal;
+        request(Refresh::Partial);   // the status line shows ENK: POZIOMO / PIONOWO / ZOOM
       } else if (k == Key::Action && tracking()) {
         centreOnMe();
         follow_ = true;

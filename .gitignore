@@ -3,3 +3,4 @@
 *cache
 *sdcard
 *.png
+!esp_remote_device/tools/*.png

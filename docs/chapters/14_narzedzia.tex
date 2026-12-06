@@ -1,0 +1,101 @@
+\chapter{Budowanie, narzędzia i diagnostyka}\label{ch:narzedzia}
+
+\section{Kompilacja i wgrywanie}
+
+\begin{lstlisting}
+# receiver
+cd esp_remote_device
+pio run -t upload              # build + flash
+pio device monitor             # log, 115200 baud
+
+# bunker (each board), then configure it in the monitor
+cd esp_bunker_beacon
+pio run -t upload && pio device monitor
+\end{lstlisting}
+
+Wymagania: PlatformIO, platforma \code{espressif32@6.12.0} (ESP-IDF~5.5), sterownik USB-UART płytki (CP210x lub
+CH340). Jeśli PlatformIO nie znajduje portu (\emph{Please specify upload\_port}), port wpisuje się w~\file{platformio.ini}
+(\code{upload_port = COMx}, \code{monitor_port = COMx}). Gdy wgrywanie zatrzymuje się na \emph{Connecting...},
+trzeba przytrzymać przycisk BOOT. Projekt kompiluje się z~ostrzeżeniami traktowanymi jako błędy w~trybie C++20 --
+np.\ operacje bitowe na dwóch różnych typach \code{enum} są błędem, dlatego stałe dekodera enkodera są zwykłymi
+\code{constexpr uint8_t}.
+
+\section{Symulator ekranów (\texorpdfstring{\file{tests/ui_sim}}{tests/ui\_sim})}
+
+\file{ui_sim.cpp} kompiluje prawdziwy kod interfejsu (\file{app.cpp}, \file{tetris.cpp}, biblioteki map i~protokołu)
+kompilatorem na PC, odtwarza scenariusz klawiszy, stanów GPS i~pakietów LoRa i~zapisuje każdy ekran jako obraz
+PBM wraz z~rodzajem odświeżenia (pełne / częściowe). Pozwala sprawdzić układ ekranów, kolejność menu, kafelki opcji,
+orientację pionową i~logikę odświeżania bez płytki i~bez czekania na e-papier.
+
+\begin{lstlisting}
+g++ -std=c++17 -O1 -I../../esp_libraries/map/tiles/src -I../../esp_libraries/map/cursor/src \
+    -I../../esp_libraries/lora/bunker_lora/src -I../../esp_remote_device/src ui_sim.cpp \
+    ../../esp_remote_device/src/app.cpp ../../esp_remote_device/src/tetris.cpp \
+    ../../esp_libraries/lora/bunker_lora/src/bunker_proto.cpp \
+    ../../esp_libraries/map/tiles/src/*.cpp ../../esp_libraries/map/cursor/src/*.cpp -o ui_sim
+./ui_sim ../../generate_nav_and_terrain/sdcard out
+\end{lstlisting}
+
+\section{Rysunki tej dokumentacji (\texorpdfstring{\file{docs/figures}}{docs/figures})}
+
+Zrzuty ekranów w~tej dokumentacji nie są makietami: \file{gen_screens.cpp} uruchamia ten sam kod interfejsu
+z~prawdziwymi plikami map, ustawia przykładowe stany (GPS, trzy schrony z~zagrożeniami, barometr ze spadkiem
+ciśnienia, sfałszowany GPS, dwa schrony, orientacja pionowa) i~zapisuje obrazy, a~\file{to_png.py} zamienia je na
+powiększone PNG w~kolorach e-papieru. Po zmianie wyglądu ekranów wystarczy uruchomić oba programy ponownie
+(polecenie w~nagłówku \file{gen_screens.cpp}).
+
+\section{Pozostałe narzędzia}
+
+\begin{description}
+  \item[\file{tests/draw_surface_test.py}] -- pierwszy prototyp mapy terenu: poziomice, cieniowanie, pozycja,
+    cel z~azymutem i~odległością dla e-papieru 7,5'' ($800{\times}480$), dane wysokościowe z~kafelków Terrarium.
+  \item[\file{maps.py preview}] -- podgląd jednego ekranu z~plików \code{.bin} bez urządzenia.
+  \item[\file{prezentacja/}] -- \file{build_pptx.py}, \file{build_docx.py} i~\file{diagrams.py} generują
+    prezentację i~dokument konkursowy wraz z~diagramami.
+\end{description}
+
+\section{Diagnostyka przez port szeregowy}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Wpis w~logu & Znaczenie \\
+\midrule
+\code{last reset: ...} & przyczyna restartu: \emph{BROWNOUT} = spadek napięcia, \emph{WATCHDOG} = zawieszenie, \emph{PANIC} = wyjątek \\
+\code{[n/5] ... OK / FAILED (x ms)} & kolejne kroki startu \\
+\code{sd_probe: ... VERDICT: ...} & surowe odpowiedzi karty SD na CMD0, CMD8, CMD58 i~wniosek (okablowanie, zasilanie, format FAT32) \\
+\code{map_tiles: load ... N drawn, ... errors} & wynik każdego wczytania mapy \\
+\code{GPS pin test: GPIO35 ...} & czy na linii RX GPS jest jakikolwiek sygnał (przed uruchomieniem UART) \\
+\code{gps: baud 38400: ... <- the module talks at this rate} & automatyczne wykrycie prędkości modułu \\
+\code{GPS sends non-NMEA data ... First bytes: ...} & dane bez zdań NMEA: podgląd szesnastkowy \\
+\code{GPS: N B, N sentences, N bad, fix ..., HDOP} & statystyki GPS co \SI{10}{s} \\
+\code{GPS SUSPECTED ...}, \code{position source: ...} & zmiana zaufania do GPS i~źródła pozycji \\
+\code{LoRa: bunker N ... RSSI ... -> ~X m} & każdy odebrany pakiet (do kalibracji modelu) \\
+\code{baro: ... hPa, ... C, altitude ..., trend ...} & barometr co \SI{10}{s} \\
+\code{alive N s | ... | free heap ... B} & puls co \SI{10}{s}; także zapas stosu zadania \\
+\bottomrule
+\end{tabularx}
+\caption{Najważniejsze komunikaty diagnostyczne odbiornika}
+\end{table}
+
+\section{Typowe problemy}
+
+\begin{longtable}{@{}p{0.34\textwidth} p{0.6\textwidth}@{}}
+\toprule
+Objaw & Przyczyna i~rozwiązanie \\
+\midrule\endhead
+Płytka nie startuje z~podłączoną kartą SD & GPIO12 w~stanie wysokim przy starcie (podciąganie MISO na module): jednorazowo \code{espefuse.py set_flash_voltage 3.3V} \\
+\code{sdmmc_read_blocks failed (0x107)}, \code{BLAD MAPY} po odświeżeniu ekranu & spadek napięcia na karcie w~czasie odświeżania e-papieru: moduł SD zasilić \SI{5}{V}, kondensator \SIrange{100}{470}{\micro F} przy zasilaniu, ewentualnie \code{SD_FREQ_KHZ 4000}; firmware sam próbuje ponownie zamontować kartę \\
+Log zamienia się w~śmieci po włączeniu GPS & GPS na UART0 przestawiał konsolę na \num{9600} bodów -- dlatego GPS jest na UART2 (GPIO35) \\
+\code{GPS pin test: ... NO signal}, \code{0 B} & brak połączenia TX modułu z~GPIO35, brak wspólnej masy lub zasilania modułu \\
+\code{... HIGH all the time} & linia podłączona, ale moduł milczy: zamienione RX/TX lub uśpiony moduł (odłączyć zasilanie modułu na chwilę) \\
+Dane są, \code{0 sentences} & inna prędkość modułu (np.\ \num{38400}) -- wykrywa ją \code{GPS_AUTOBAUD}; lub binarny UBX \\
+\code{0 sats} w~budynku & normalne -- moduł potrzebuje widoku nieba; pierwszy fix od \SI{30}{s} do kilku minut \\
+\emph{Wrong boot mode} przy wgrywaniu & GPIO2 trzymany wysoko przez linię RX modułu GPS -- odłączyć ten przewód na czas wgrywania \\
+Enkoder kręci w~złą stronę / co drugi ząbek nic nie robi & \code{ENC_REVERSE} / \code{ENC_STEPS_PER_DETENT 2} \\
+Ekran nie domalowuje się, zostają \emph{duchy} & mniejsze \code{MAX_PARTIALS} albo \code{USE_PARTIAL_REFRESH 0} \\
+\code{SX1278 init FAILED: -2} & układ nieznaleziony: okablowanie NSS / SCK / MISO / MOSI, zasilanie \SI{3,3}{V} \\
+\bottomrule
+\caption{Problemy napotkane przy uruchamianiu prototypu}
+\end{longtable}

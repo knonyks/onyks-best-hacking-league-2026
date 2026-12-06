@@ -41,6 +41,7 @@
 
 #include "app.h"
 #include "baro_bmp280.h"
+#include "boot_logo.h"   // generated: tools/gen_boot_logo.py
 #include "bunker_proto.h"
 #include "bunker_radio.h"
 #include "epd_ssd1680.h"
@@ -74,10 +75,11 @@
 #define TERRAIN_LAYERS bhlmap::TERRAIN  // TEREN screen
 #define SD_MOUNT "/sdcard"
 // Map files on the card: terrain_z<zoom>.bin and roads_z<zoom>.bin. Every zoom level found on the card
-// can be chosen on the map screens (maps.py --zoom 12 13 14 15 16 makes several levels at once).
+// can be chosen on the map screens (maps.py --zoom 12 13 14 15 makes several levels at once).
+// Only MIN_ZOOM..MAX_ZOOM are used; other files on the card (e.g. *_z16.bin) are ignored.
 #define START_ZOOM 14            // zoom at start-up (if its files exist, else the nearest one)
-#define MIN_ZOOM 8
-#define MAX_ZOOM 18
+#define MIN_ZOOM 12           // furthest zoom level used
+#define MAX_ZOOM 15           // closest zoom level used
 #define SD_FREQ_KHZ 10000        // lower to 4000 if the card is not detected
 #define SD_REMOUNT_TRIES 3       // after an SD read error
 // TEST: 1 = never refresh the E-Ink (screens only in the log). If the map then loads from the SD card
@@ -105,13 +107,16 @@
 #define SEA_LEVEL_HPA 1013.25f   // for the altitude; set today's sea-level pressure for metre accuracy
 #define LORA_RSSI_AT_1M (-40.0)  // propagation model - CALIBRATE (RSSI at 1 m [dBm])
 #define LORA_PATH_LOSS_N (2.7)   // path loss exponent (2 = open space, 3-4 = buildings / underground)
-#define MAX_PARTIALS 8           // full refresh after this many fast ones (removes ghosting)
+#define MAX_PARTIALS 15          // full refresh (2.9 s, flashing) after this many fast ones (removes ghosting)
 #define USE_PARTIAL_REFRESH 1    // 0 = every change with a full refresh (if partial looks wrong on the panel)
 #define ENC_STEPS_PER_DETENT 4   // 2 if one click of the encoder moves two positions
 #define ENC_REVERSE 1            // 0/1: swap if the encoder turns the wrong way
 #define LOOP_MS 20               // main loop period
-#define PANEL_SLEEP_MS 5000      // panel to deep sleep after this long without a change
+#define KEY_BATCH_MS 40          // after a key, wait this long for more (fast encoder turn = one redraw)
+#define PANEL_SLEEP_MS 20000     // panel to deep sleep after this long without a change (waking it costs time)
 #define APP_STACK 10240
+#define BOOT_LOGO 1              // ONYKS logo on the e-paper while the rest starts (0 = straight to the menu)
+#define BOOT_LOGO_MIN_MS 1500    // logo stays at least this long after it appeared
 
 static const char* TAG = "main";
 
@@ -427,6 +432,21 @@ static void setPanelOrientation(uint8_t o) {
   display.setRotate180(ui::isRotated180(o));
 }
 
+// ---------------------------------------------------------------- boot screen
+// Shows the ONYKS logo (boot_logo.h) with a full refresh. Returns the time it appeared, 0 if not shown.
+static int64_t showBootLogo(uint8_t orient) {
+  if (!BOOT_LOGO || !displayOk || DIAG_NO_DISPLAY_REFRESH) return 0;
+  int64_t t0 = esp_timer_get_time();
+  const uint8_t* img = ui::isPortrait(orient) ? BOOT_LOGO_PORTRAIT : BOOT_LOGO_LANDSCAPE;
+  esp_err_t err = display.show(img);
+  if (err != ESP_OK) {
+    ESP_LOGE(TAG, "boot logo: display update FAILED: %s", esp_err_to_name(err));
+    return 0;
+  }
+  ESP_LOGI(TAG, "boot logo shown (%d ms)", msSince(t0));
+  return esp_timer_get_time();
+}
+
 // ---------------------------------------------------------------- GPS wiring test
 // Before the UART takes the pin: counts level changes on the GPS RX pin for 1 s. The module sends
 // NMEA text every second, so a connected GPS gives hundreds of changes; 0 = no signal on this pin.
@@ -508,14 +528,18 @@ struct SimGps {
 static void appTask(void*) {
   int64_t tStart = esp_timer_get_time();
 
-  sdOk = initSpiBus();
-  if (sdOk) sdOk = mountSdCard();
-  mapOk = sdOk && openMapFiles();
-  if (!mapOk) mapImage.begin((const char*)nullptr, (const char*)nullptr);   // only allocates the image buffer
+  // Display first (right after the bus), so the boot logo is on the screen while the rest starts.
+  // The full refresh of the logo blocks until it is done, so it never overlaps the SD card start.
+  bool busOk = initSpiBus();
   displayOk = initDisplay();
   uint8_t orient = loadOrientation();
   setPanelOrientation(orient);
   ESP_LOGI(TAG, "display orientation: %s", orientName(orient));
+  int64_t logoShownAt = showBootLogo(orient);
+
+  sdOk = busOk && mountSdCard();
+  mapOk = sdOk && openMapFiles();
+  if (!mapOk) mapImage.begin((const char*)nullptr, (const char*)nullptr);   // only allocates the image buffer
 
   input::Config in;
   in.encA = PIN_ENC_A;
@@ -576,6 +600,10 @@ static void appTask(void*) {
   cfg.setZoom = [](void*, uint8_t z) { return openZoom(z) == bhlmap::Status::Ok; };
   static ui::App app(mapImage, cursor, cfg);
   app.begin(nowMs(), esp_random());
+  if (logoShownAt) {   // keep the logo visible for at least BOOT_LOGO_MIN_MS
+    int left = BOOT_LOGO_MIN_MS - msSince(logoShownAt);
+    if (left > 0) vTaskDelay(pdMS_TO_TICKS(left));
+  }
   refresh(app.render());   // menu
 
   ESP_LOGI(TAG, "=== start-up done in %d ms: SD %s, map %s, display %s ===", msSince(tStart),
@@ -600,7 +628,7 @@ static void appTask(void*) {
       do {
         ESP_LOGI(TAG, "key %s on %s", ui::keyName(key), screenName(app.screen()));
         app.onKey(key, nowMs());
-      } while (input::get(key, 0));
+      } while (input::get(key, pdMS_TO_TICKS(KEY_BATCH_MS)));
     }
 
     // 2) GPS switched on/off from the menu tile

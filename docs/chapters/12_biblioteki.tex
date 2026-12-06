@@ -1,0 +1,292 @@
+\chapter{Biblioteki}\label{ch:biblioteki}
+
+Katalog \file{esp_libraries}.
+
+Każda biblioteka ma \file{library.json} (PlatformIO) i~\file{CMakeLists.txt} (komponent ESP-IDF). Piny są
+parametrami -- biblioteki nie zależą od \file{pins.h} żadnego projektu. Import w~PlatformIO:
+
+\begin{lstlisting}[language=ini]
+lib_extra_dirs =
+    ../esp_libraries/map
+    ../esp_libraries/display
+    ../esp_libraries/gps
+    ../esp_libraries/lora
+lib_deps =
+    jgromes/RadioLib@^8.0.0      ; only for lora/bunker_lora
+\end{lstlisting}
+
+Karta SD wymaga długich nazw plików w~FATFS (\code{CONFIG_FATFS_LFN_HEAP=y}), bo \code{terrain_z14.bin}
+nie jest nazwą 8.3.
+
+\section{\texorpdfstring{\code{onyks-map-tiles}}{onyks-map-tiles} -- obraz mapy z karty SD}\label{sec:map-tiles}
+
+\subsection{Zasada}
+
+Mapa jest zapisana jako kafelki $256{\times}256$ px w~układzie XYZ (Web Mercator, jak OpenStreetMap), osobno
+dwie warstwy: teren (poziomice) i~drogi. \code{MapImage} składa z~kafelków obraz wielkości ekranu, którego
+środek (albo wskazany punkt) ma zadane współrzędne. Warstwy są łączone sumą bitową (OR). Kafelek pusty
+(długość 0 w~indeksie) albo spoza obszaru pliku jest biały i~nie jest błędem.
+
+\begin{lstlisting}[language=C++]
+bhlmap::MapImage map(296, 128);
+map.begin("/sdcard/terrain_z14.bin", "/sdcard/roads_z14.bin");
+map.setLayers(bhlmap::TERRAIN | bhlmap::ROADS);
+map.load(52.2297, 21.0122);       // image with this point in the middle
+// map.buffer(): 1 bit per pixel, row by row, MSB = leftmost pixel, bit 1 = black
+\end{lstlisting}
+
+\subsection{API}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Funkcja & Opis \\
+\midrule
+\code{begin(terrainPath, roadsPath)} & otwiera pliki (\code{nullptr} lub brak pliku wyłącza warstwę); \code{Ok}, gdy działa choć jedna \\
+\code{begin(Source*, Source*)} & to samo z~własnym źródłem danych (inna pamięć niż pliki) \\
+\code{setLayers(mask)} & \code{TERRAIN}, \code{ROADS} lub oba \\
+\code{load(lat, lon)}, \code{loadAt(lat, lon, sx, sy)} & wczytanie obrazu z~punktem na środku / w~pozycji ekranu \\
+\code{setSize(w, h)} & zmiana rozmiaru (poziom $\leftrightarrow$ pion) bez ponownego otwierania plików \\
+\code{toScreen}, \code{toScreenF}, \code{toLatLon} & przeliczenia współrzędne geograficzne $\leftrightarrow$ piksele ekranu \\
+\code{clear}, \code{setPixel}, \code{getPixel} & rysowanie bezpośrednie (używa \code{map_cursor}) \\
+\code{layerStatus(layer)}, \code{statusText(st)} & dlaczego warstwa nie działa (\code{IoError}, \code{BadFormat}, \ldots) \\
+\code{geo::toPixel}, \code{fromPixel} & Web Mercator: globalne piksele dla zoomu \\
+\code{geo::distance}, \code{bearing} & odległość [m] (haversine), azymut [\si{\degree}] \\
+\code{geo::metersPerPixel(lat, zoom)} & skala mapy \\
+\bottomrule
+\end{tabularx}
+\caption{API \code{bhlmap::MapImage} i~\code{bhlmap::geo}}
+\end{table}
+
+Statusy: \code{Ok}, \code{Empty}, \code{OutOfRange} (nie są błędami), \code{NotOpen}, \code{IoError},
+\code{BadFormat}, \code{NoMemory}, \code{DecompressError}. Każde wczytanie loguje liczbę kafelków narysowanych,
+pustych, spoza mapy i~błędnych, a~przy pozycji poza obszarem plików ostrzega, że trzeba wygenerować mapę dla
+tego miejsca.
+
+\subsection{Format pliku \code{.bin} (BHLM)}\label{sec:format-bhlm}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}r l L{9.5cm}@{}}
+\toprule
+Bajty & Typ & Pole \\
+\midrule
+0--3 & \code{char[4]} & sygnatura \code{BHLM} \\
+4--5 & \code{uint16} & wersja = 1 \\
+6 & \code{uint8} & zoom \\
+7 & \code{uint8} & flagi (bit 0 = kafelki skompresowane zlib) \\
+8--9 & \code{uint16} & rozmiar kafelka = 256 \\
+10 & \code{uint8} & warstwa (0 = teren, 1 = drogi) \\
+11 & \code{uint8} & zarezerwowane \\
+12--15 / 16--19 & \code{uint32} & \code{x0}, \code{y0} -- numer pierwszego kafelka (XYZ) \\
+20--23 / 24--27 & \code{uint32} & \code{nx}, \code{ny} -- liczba kafelków \\
+28--31 & \code{uint32} & zarezerwowane \\
+\midrule
+32\ldots & indeks & $nx \cdot ny$ wpisów po \SI{8}{B}: \code{uint32} przesunięcie, \code{uint32} długość \\
+\ldots & dane & kafelki: 256 wierszy po \SI{32}{B}, bit 1 = czarny, MSB = lewy piksel; opcjonalnie zlib \\
+\bottomrule
+\end{tabular}
+\caption{Format pliku mapy (little-endian)}
+\end{table}
+
+Wpis indeksu kafelka $(t_x, t_y)$ jest pod numerem $(t_y - y_0)\cdot n_x + (t_x - x_0)$. Identyczne kafelki
+(np.\ jednolity las bez poziomic) są zapisane raz i~wskazywane z~wielu wpisów indeksu. Jeden plik na warstwę
+i~zoom zamiast tysięcy małych plików oznacza szybki dostęp (jeden \code{fseek}) i~brak marnowania klastrów
+FAT32. Format bitowy jest taki sam jak \code{drawBitmap} w~Adafruit GFX / GxEPD2.
+
+\subsection{Dekompresja}
+
+\file{map_inflate.cpp} to własna implementacja \emph{inflate} wzorowana na referencyjnym dekoderze \emph{puff}
+z~zlib: kody stałe i~dynamiczne Huffmana, bez alokacji dużych tablic. Bufor danych spakowanych ma
+$\SI{8192}{B} + \SI{512}{B}$ (\code{PACKED_CAP}), bufor kafelka \SI{8192}{B}, bufor obrazu \SI{4736}{B}.
+
+\section{\texorpdfstring{\code{onyks-map-cursor}}{onyks-map-cursor} -- kursor, znaczniki, tekst}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Funkcja & Opis \\
+\midrule
+\code{draw(lat, lon, heading)} & kursor pozycji: \code{Auto} (strzałka gdy kierunek znany, inaczej kropka), \code{Dot}, \code{Crosshair}, \code{Arrow}; \code{setSize()}, \code{setStyle()} \\
+\code{drawMarker(lat, lon, style)} & znacznik \code{Square} (schron), \code{Cross} (zagrożenie), \code{Flag} (cel) \\
+\code{drawDirectionArrow(cx, cy, r, brg)} & kompas: strzałka w~kółku wskazująca azymut \\
+\code{line}, \code{circle}, \code{fillCircle}, \code{fillRect}, \code{fillTriangle} & prymitywy graficzne \\
+\code{text(x, y, str, scale, inverse)} & tekst czcionką $5{\times}7$ na białym (lub czarnym) tle; \code{textWidth()} \\
+\code{setEdgeIndicator(on)} & punkt poza ekranem = mała strzałka przy krawędzi wskazująca kierunek \\
+\bottomrule
+\end{tabularx}
+\caption{API \code{bhlmap::MapCursor}}
+\end{table}
+
+Wszystko jest rysowane na czarno z~białą obwódką, więc pozostaje czytelne na tle mapy. Czcionka zawiera cyfry,
+wielkie litery A--Z oraz znaki \code{. - : /} i~małe \code{m}, \code{k}; brak polskich znaków, nawiasów, \code{+}
+i~\code{?} -- dlatego napisy na ekranie są bez diakrytyków (\code{ROSNIE}, \code{ZAKLOCONY}).
+
+\section{\texorpdfstring{\code{onyks-epd-ssd1680}}{onyks-epd-ssd1680} -- e-papier 2,9''}
+
+Sterownik panelu $296{\times}128$ ze sterownikiem SSD1680 (Waveshare 2,9'' V2 i~podobne). Może dzielić magistralę
+SPI z~kartą SD -- jeśli magistrala jest już zainicjalizowana, tylko dołącza urządzenie.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Funkcja & Opis \\
+\midrule
+\code{begin(pins, rotate180)} & konfiguracja GPIO, SPI (\SI{4}{MHz}), dwa bufory DMA po \SI{4736}{B} \\
+\code{show(image)} & pełne odświeżenie (wbudowany przebieg, \code{0x22 = 0xF7}), potem głęboki sen \\
+\code{showPartial(image)} & szybkie odświeżenie: RAM \code{0x26} = poprzedni obraz, \code{0x24} = nowy, tryb 2 (\code{EPD_PARTIAL_UPDATE_CTRL = 0xFF}); bez migania \\
+\code{sleep()} & głęboki sen panelu (obraz zostaje) \\
+\code{setPortrait(on)}, \code{setRotate180(on)} & obraz pionowy $128{\times}296$ / obrót \ang{180} \\
+\code{landscapeToPanel}, \code{portraitToPanel} & konwersja formatu obrazu na układ pamięci panelu (testowalne na PC) \\
+\bottomrule
+\end{tabularx}
+\caption{API \code{epd::Ssd1680}}
+\end{table}
+
+Pamięć panelu to 296 wierszy po \SI{16}{B} (128 px), bit 1 = biały. Piksel obrazu poziomego $(l_x, l_y)$
+trafia do $(p_x, p_y) = (127 - l_y,\ l_x)$; piksel obrazu pionowego $(x, y)$ -- wprost do $(x, y)$ (z~obrotem
+\ang{180}: $(127-x,\ 295-y)$). Zgodność obu przeliczeń sprawdzono testem na PC (obraz pionowy daje te same bajty
+co odpowiadający mu obraz poziomy). Sterownik ostrzega w~logu, gdy pełne odświeżenie trwa podejrzanie krótko
+(niepodłączony BUSY), i~zgłasza \emph{timeout} linii BUSY.
+
+\section{\texorpdfstring{\code{onyks-gps-nmea}}{onyks-gps-nmea} -- GPS}\label{sec:gps-nmea}
+
+\begin{description}
+  \item[\code{gps::Parser}] -- przyjmuje znaki pojedynczo, sprawdza sumę kontrolną XOR, rozpoznaje zdania RMC
+    (pozycja, ważność \code{A}, prędkość w~węzłach $\times 1{,}852$, kurs, data) i~GGA (liczba satelitów,
+    jakość fixu, HDOP) z~dowolnym prefiksem (\code{GP}, \code{GN}, \code{GL}, \ldots).
+  \item[\code{gps::Fix}] -- \code{valid}, \code{lat}, \code{lon}, \code{speedKmh}, \code{courseDeg},
+    \code{satellites}, \code{quality}, \code{hdop}, \code{updates} oraz diagnostyka: \code{bytes},
+    \code{sentences}, \code{checksumErrors}.
+  \item[\code{gps::Uart}] -- \code{begin(port, rx, tx, baud)}, \code{end()}, \code{poll(fix)} (bez blokowania),
+    \code{autoBaud(fix, rates, n)}, \code{setBaud()}, \code{firstBytes()} (podgląd surowych danych) oraz
+    komendy u-blox (wymagają linii TX).
+\end{description}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l l X@{}}
+\toprule
+Funkcja & Komenda UBX & Bajty (z~nagłówkiem i~sumą kontrolną) \\
+\midrule
+\code{reduceSentences()} & CFG-MSG \code{06 01} & dla GLL, GSA, GSV, VTG: \code{B5 62 06 01 03 00 F0 id 00 CK_A CK_B} \\
+\code{setPowerSave(true)} & CFG-RXM \code{06 11} & \code{B5 62 06 11 02 00 08 01 22 92} \\
+\code{sleep()} & RXM-PMREQ \code{02 41} & \code{B5 62 02 41 08 00 00 00 00 00 02 00 00 00 4D 3B} \\
+\code{wake()} & -- & 16 bajtów \code{0xFF} na linii RX modułu \\
+\bottomrule
+\end{tabularx}
+\caption{Komendy oszczędzania energii u-blox (\code{gps::ubxFrame()} buduje ramkę i~sumę Fletchera)}
+\end{table}
+
+Tryb \emph{Power Save} szuka pierwszego fixu z~pełną mocą, a~potem moduł głównie śpi między pozycjami
+(ok.\ 3--4$\times$ mniej prądu wg danych u-blox). Uśpienie (\emph{backup}) zachowuje czas i~dane satelitów, więc
+kolejny fix jest szybki; jest domyślnie wyłączone (\code{GPS_SLEEP_WHEN_OFF 0}), bo nie każdy moduł budzi się
+sygnałem na RX. Moduły innych producentów (np.\ ATGM336H) ignorują komendy UBX, a~NMEA działa bez zmian.
+
+\section{\texorpdfstring{\code{onyks-bunker-lora}}{onyks-bunker-lora} -- protokół i radio}\label{sec:bunker-lora}
+
+Biblioteka ma dwie części: \file{bunker_proto} (protokół, model odległości, trilateracja -- bez zależności od
+ESP-IDF, testowana na PC) i~\file{bunker_radio} (SX1278 przez RadioLib~8, \code{EspHal} na \code{spi_master},
+dzielona magistrala).
+
+\subsection{Ramka protokołu}\label{sec:protokol}
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize, x=0.58cm, y=1cm]
+\foreach \a/\b/\t/\c in {0/1/wer./onyks!15, 1/2/ID/onyks!15, 2/3/nr/onyks!15, 3/7/szerokość $\times10^7$/onyks!8, 7/11/długość $\times10^7$/onyks!8, 11/12/N/onyks!15, 12/13/typ/accent!15, 13/15/dx [m]/accent!8, 15/17/dy [m]/accent!8, 17/18/typ/accent!15, 18/20/dx/accent!8, 20/22/dy/accent!8} {
+  \draw[fill=\c] (\a,0) rectangle (\b,1);
+  \node[align=center] at ({(\a+\b)/2},0.5) {\t};
+}
+\foreach \i in {0,1,2,3,7,11,12,13,15,17,18,20,22} \node[below] at (\i,0) {\i};
+\node[right] at (22.2,0.5) {\ldots};
+\draw[thick,onyks] (0,1.15) -- node[above]{nagłówek \SI{12}{B}} (12,1.15);
+\draw[thick,accent] (12,1.15) -- node[above]{zagrożenie 1 (\SI{5}{B})} (17,1.15);
+\draw[thick,accent] (17,1.15) -- node[above]{zagrożenie 2} (22,1.15);
+\end{tikzpicture}
+\caption{Ramka \emph{Schron LoRa} (little-endian, maks.\ \SI{255}{B}, do 48 zagrożeń)}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}l l l@{}}
+\toprule
+Bajty & Pole & Opis \\
+\midrule
+0 & wersja & \code{PROTO_VERSION} = 1 \\
+1 & ID & identyfikator schronu 1--255 \\
+2 & nr & numer sekwencyjny (odbiornik liczy zgubione pakiety) \\
+3--6 & szerokość & \code{int32}, stopnie $\times 10^7$ \\
+7--10 & długość & \code{int32}, stopnie $\times 10^7$ \\
+11 & N & liczba zagrożeń \\
+$12 + 5k$ & typ & 1 = zawalony tunel, 2 = zalanie, 3 = pożar, 4 = gaz \\
+$13 + 5k$ & dx & \code{int16}, metry na wschód od schronu \\
+$15 + 5k$ & dy & \code{int16}, metry na północ od schronu \\
+\bottomrule
+\end{tabular}
+\caption{Pola ramki}
+\end{table}
+
+Odbiornik odrzuca ramkę za krótką, z~nieznaną wersją, z~długością niezgodną z~$12 + 5N$ albo gdy pamięta już
+8 schronów (\code{ParseResult}). Parametry radia (\code{bunker::RadioConfig}, jednakowe wszędzie):
+\SI{433}{MHz}, BW \SI{125}{kHz}, SF9, CR 4/7, prywatne słowo synchronizacji, preambuła 8 symboli, moc
+\SI{10}{dBm}, SPI \SI{1}{MHz}.
+
+\subsection{Odległość z RSSI}
+
+Model \emph{log-distance}:
+\[
+  \mathrm{RSSI}(d) = A - 10\,n\log_{10} d
+  \qquad\Longrightarrow\qquad
+  d = 10^{\frac{A - \mathrm{RSSI}}{10\,n}},
+\]
+gdzie $A$ -- RSSI w~odległości \SI{1}{m} (domyślnie \SI{-40}{dBm}), $n$ -- wykładnik tłumienia (domyślnie 2,7).
+Dla każdego schronu \code{Tracker} trzyma 7 ostatnich pomiarów RSSI i~używa ich \textbf{mediany} -- pojedyncze
+zaniki i~odbicia nie psują wyniku. Schron jest używany po co najmniej 3 pomiarach i~uznawany za nieaktywny po
+\SI{30}{s} ciszy.
+
+\subsection{Trilateracja}
+
+Pozycje schronów są przeliczane na płaski układ $x, y$ [m] wokół pierwszego aktywnego schronu
+(rzut równoodległościowy, wystarczający na kilka kilometrów):
+\[
+  x = (\lambda - \lambda_0)\cos\varphi_0 \cdot 111320, \qquad y = (\varphi - \varphi_0)\cdot 111320.
+\]
+Dla schronów $i = 0 \ldots m-1$ o~pozycjach $(x_i, y_i)$ i~odległościach $d_i$ szukamy $(x, y)$ spełniającego
+$(x - x_i)^2 + (y - y_i)^2 = d_i^2$. Odjęcie równania schronu odniesienia (najbliższego -- najpewniejszy pomiar)
+od pozostałych daje układ liniowy $\mathbf{A}\,\mathbf{p} = \mathbf{c}$:
+\[
+  \begin{bmatrix} 2(x_i - x_0) & 2(y_i - y_0) \end{bmatrix}
+  \begin{bmatrix} x \\ y \end{bmatrix}
+  = d_0^2 - d_i^2 + x_i^2 - x_0^2 + y_i^2 - y_0^2, \qquad i = 1 \ldots m-1,
+\]
+rozwiązywany metodą najmniejszych kwadratów: $\mathbf{p} = (\mathbf{A}^{T}\mathbf{A})^{-1}\mathbf{A}^{T}\mathbf{c}$
+(macierz $2 \times 2$ liczona wprost). Wyznacznik bliski zera oznacza schrony w~jednej linii -- pozycji nie da się
+wtedy wyznaczyć. Test na PC z~trzema schronami i~RSSI wyliczonym z~modelu odtwarza pozycję z~błędem \SI{0}{m};
+w~praktyce dokładność ogranicza zmienność RSSI.
+
+\subsection{API}
+
+\begin{lstlisting}[language=C++]
+// beacon (TX)
+bunker::Radio radio;
+radio.begin({18, 19, 23, 5, 36, -1, SPI3_HOST});    // SCK MISO MOSI NSS DIO0 RST host
+uint8_t frame[bunker::MAX_PAYLOAD];
+size_t len = bunker::buildFrame(frame, id, seq++, latE7, lonE7, incidents, count);
+radio.transmit(frame, len);
+
+// receiver (RX)
+bunker::Tracker tracker;                             // tracker.model.rssiAt1m / pathLossN
+radio.startReceive();
+bunker::Packet pkt;
+while (radio.poll(pkt))                              // non-blocking
+  tracker.addPacket(pkt.data, pkt.len, pkt.rssi, esp_timer_get_time());
+bunker::Position pos;
+if (tracker.position(esp_timer_get_time(), pos)) use(pos.lat, pos.lon);
+\end{lstlisting}
+
+RadioLib~8 odmawia pracy przy takcie FreeRTOS poniżej \SI{1}{kHz} (potrzebnym tylko do okien odbioru LoRaWAN);
+oba projekty mają więc \code{-DRADIOLIB_RELAX_RTOS_TICK=1} -- zwykły LoRa działa z~domyślnym taktem \SI{10}{ms}.

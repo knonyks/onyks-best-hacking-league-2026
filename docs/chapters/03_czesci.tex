@@ -1,0 +1,83 @@
+\chapter{Spis wykorzystanych części}\label{ch:czesci}
+
+Prototyp składa się z~jednego odbiornika i~schronów (nadajników). Wszystkie moduły są gotowymi płytkami
+dostępnymi w~sklepach z~elektroniką; połączenia wykonano przewodami i~złączami goldpin.
+
+\section{Odbiornik (1 szt.)}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{2.6cm} X c L{3.6cm}@{}}
+\toprule
+Element & Model / parametry & Szt. & Funkcja \\
+\midrule
+Mikrokontroler & ESP32 DevKit (ESP32-WROOM-32, USB CP2102, 30 pinów) & 1 & sterowanie, mapa, logika \\
+Moduł LoRa & SX1278 \SI{433}{MHz} & 1 & odbiór ramek schronów \\
+Antena & \SI{433}{MHz} & 1 & do modułu LoRa \\
+Wyświetlacz & e-papier 2,9'' $296{\times}128$, sterownik SSD1680 & 1 & mapa, menu \\
+Czytnik kart & moduł microSD (SPI, zasilanie \SI{5}{V}) & 1 & mapy offline \\
+Karta pamięci & microSD, FAT32 & 1 & pliki map \\
+Odbiornik GPS & u-blox NEO-6M/8M z~anteną ceramiczną & 1 & pozycja \\
+Barometr & BMP280, I\textsuperscript{2}C (adres 0x76 / 0x77) & 1 & ciśnienie, wysokość, burza \\
+Enkoder & enkoder obrotowy z~przyciskiem (KY-040) & 1 & sterowanie \\
+Przyciski & przycisk chwilowy (tact switch) & 2 & WSTECZ / AKCJA \\
+Akumulator & ogniwo Li-ion \SI{3,7}{V} & 1 & praca off-grid \\
+Moduł ładowania & ładowarka Li-ion z~zabezpieczeniem (TP4056) & 1 & ładowanie z~USB lub z~wajchy \\
+Prądnica ręczna & silnik DC \SI{6}{V} z~przekładnią 1:48 napędzany wajchą (korbką) & 1 & ładowanie bez sieci \SI{230}{V} \\
+Dioda & Schottky'ego, między prądnicą a~TP4056 & 1 & blokuje cofanie prądu do silnika \\
+Przetwornica & step-up (podwyższająca) do \SI{5}{V} & 1 & \SI{5}{V} dla ESP32 i~czytnika SD \\
+\bottomrule
+\end{tabularx}
+\caption{Części odbiornika}
+\end{table}
+
+\section{Schron -- nadajnik (na jeden schron)}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{2.6cm} X c L{3.6cm}@{}}
+\toprule
+Element & Model / parametry & Szt. & Funkcja \\
+\midrule
+Mikrokontroler & ESP32 DevKit (ESP32-WROOM-32) & 1 & logika, konfiguracja \\
+Moduł LoRa & SX1278 \SI{433}{MHz} & 1 & nadawanie ramek \\
+Antena & \SI{433}{MHz} & 1 & do modułu LoRa \\
+Wyświetlacz & OLED 1,3'' $128{\times}64$, SH1106, I\textsuperscript{2}C (0x3C) & 1 & stan schronu, zagrożenia \\
+Dioda LED & wbudowana w~płytkę (GPIO2) & 1 & sygnalizacja nadawania \\
+Zasilanie & USB \SI{5}{V} (zasilacz lub powerbank) & 1 & zasilanie i~konsola \\
+\bottomrule
+\end{tabularx}
+\caption{Części schronu}
+\end{table}
+
+\section{Materiały montażowe}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{4cm} X@{}}
+\toprule
+Materiał & Zastosowanie \\
+\midrule
+płytka stykowa, przewody połączeniowe & uruchamianie i~testy każdego modułu osobno \\
+płytka uniwersalna (prototypowa) & montaż docelowy odbiornika \\
+złącza goldpin (męskie i~żeńskie) & wymienne osadzenie modułów \\
+przewody, cyna, lutownica & połączenia lutowane (THT) \\
+filament do druku 3D & obudowa odbiornika (druk FDM) \\
+kabel USB & zasilanie schronów, wgrywanie firmware, konsola \\
+\bottomrule
+\end{tabularx}
+\caption{Materiały}
+\end{table}
+
+\section{Oprogramowanie i narzędzia}
+
+\begin{itemize}
+  \item \textbf{Firmware}: C++ na ESP-IDF~5.5 w~PlatformIO (VS Code); biblioteka RadioLib~8 do obsługi SX1278.
+  \item \textbf{Własne biblioteki} (\file{esp_libraries}): sterownik e-papieru SSD1680, wczytywanie map z~karty SD,
+        rysowanie znaczników, parser GPS NMEA z~trybem oszczędzania energii u-blox, protokół i~radio
+        \emph{Schron LoRa} z~trilateracją; sterowniki I\textsuperscript{2}C barometru BMP280 i~OLED SH1106.
+  \item \textbf{Generator map} \file{maps.py} (Python): 1-bitowe kafelki map z~OpenStreetMap (drogi) i~modelu
+        terenu Copernicus GLO-30 (poziomice).
+  \item \textbf{Symulator ekranów}: ten sam kod interfejsu skompilowany na PC (zrzuty ekranów w~tej dokumentacji).
+  \item \textbf{CAD} do zaprojektowania obudowy i~drukarka 3D FDM.
+\end{itemize}

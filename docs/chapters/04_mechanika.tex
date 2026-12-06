@@ -1,0 +1,104 @@
+\chapter{Dokumentacja mechaniczna}\label{ch:mechanika}
+
+
+\section{Obudowa odbiornika}
+
+Obudowa odbiornika została zaprojektowana w~programie CAD (modele STEP i~pliki do druku w~katalogu
+\file{modele_3d/} repozytorium) i~wydrukowana w~technologii FDM z~PLA. Wymiary zewnętrzne:
+\SI{156}{mm} (z~osłoną anteny) $\times$ \SI{76}{mm} $\times$ \SI{66,34}{mm} (z~gałką enkodera), rys.~\ref{fig:rys_odbiornik}.
+
+Założenia konstrukcyjne wynikające z~elektroniki:
+\begin{itemize}
+  \item okno na aktywne pole e-papieru 2,9'' w~ściance przedniej; ekran działa w~orientacji poziomej i~pionowej,
+        więc obudowa może być trzymana na dwa sposoby (orientację przełącza się w~menu);
+  \item otwór na oś enkodera obrotowego (gałka) i~dwa otwory na przyciski WSTECZ i~AKCJA, w~zasięgu kciuka;
+  \item wyprowadzenie anteny \SI{433}{MHz} na zewnątrz (nie może jej zasłaniać żadna metalowa część);
+  \item antena ceramiczna GPS skierowana do góry, pod cienką ścianką z~tworzywa (tworzywo nie tłumi sygnału GNSS);
+  \item dostęp do gniazda USB płytki ESP32 (wgrywanie firmware, konsola) i~gniazda ładowania modułu TP4056;
+  \item dostęp do gniazda karty microSD (wymiana map bez rozkręcania);
+  \item otwór lub szczelina przy barometrze BMP280, żeby czujnik mierzył ciśnienie otoczenia;
+  \item miejsce na ogniwo Li-ion i~przetwornicę z~dala od anten.
+\end{itemize}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.38\textwidth}\centering
+  \includegraphics[height=7.2cm]{figures/cad_obudowa_widok.png}\caption{widok aksonometryczny}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.52\textwidth}\centering
+  \includegraphics[height=7.2cm]{figures/cad_obudowa_przod.png}\caption{przód: okno e-papieru, gałka enkodera}
+\end{subfigure}
+\caption{Model 3D obudowy odbiornika}\label{fig:cad_obudowa_widok.png}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.36\textwidth}\centering
+  \includegraphics[height=6cm]{figures/cad_obudowa_bok.png}\caption{widok z~boku}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.58\textwidth}\centering
+  \includegraphics[height=5cm]{figures/cad_obudowa_gora.png}\caption{widok z~góry}
+\end{subfigure}
+\caption{Model 3D obudowy odbiornika -- rzuty boczny i~z~góry}\label{fig:cad_rzuty}
+\end{figure}
+
+Przód obudowy ma okno na e-papier i~wystającą gałkę enkodera z~radełkowaniem; w~górnej części jest
+wypust na antenę \SI{433}{MHz} i~uchwyt, a~w~narożnikach przedniej ścianki są otwory na śruby.
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth,trim=0 32 0 0,clip]{figures/rys_odbiornik_wymiary.pdf}
+\caption{Rysunek techniczny obudowy odbiornika (wymiary w~mm): rzuty i~widok aksonometryczny}\label{fig:rys_odbiornik}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[height=10cm]{figures/zdjecie_odbiornik.jpg}
+\caption{Gotowy odbiornik: e-papier z~menu startowym, gałka enkodera, osłona anteny LoRa i~uchwyt}
+\label{fig:zdjecie_odbiornik}
+\end{figure}
+
+\section{Schron}
+
+Schron ma własną obudowę drukowaną w~3D: płaskie pudełko z~wystającą osłoną anteny \SI{433}{MHz}, oknem na
+ekran OLED w~przedniej ściance; ścianki są skręcone śrubami w~narożnikach. W~tylnej ściance są
+otwory, a~przewód zasilania USB wychodzi dołem obudowy. Elektronika jest taka sama jak w~prototypie na płytce:
+ESP32, moduł LoRa SX1278 i~OLED, zasilanie z~USB.
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.3\textwidth}\centering
+  \includegraphics[height=6.2cm]{figures/cad_bunkier_widok.png}\caption{widok z~przodu}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.3\textwidth}\centering
+  \includegraphics[height=6.2cm]{figures/cad_bunkier_tyl.png}\caption{widok z~tyłu}
+\end{subfigure}\hfill
+\begin{subfigure}[b]{0.3\textwidth}\centering
+  \includegraphics[height=6.2cm]{figures/cad_bunkier_przod.png}\caption{przód}
+\end{subfigure}
+\caption{Model 3D obudowy schronu}\label{fig:cad_bunkier}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}[b]{0.25\textwidth}\centering
+  \includegraphics[height=5.5cm]{figures/cad_bunkier_bok.png}\caption{widok z~boku}
+\end{subfigure}\hspace{1cm}
+\begin{subfigure}[b]{0.55\textwidth}\centering
+  \includegraphics[width=\linewidth]{figures/cad_bunkier_gora.png}\caption{widok z~góry}
+\end{subfigure}
+\caption{Model 3D obudowy schronu -- rzuty boczny i~z~góry}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/rys_schron_wymiary.pdf}
+\caption{Rysunek techniczny obudowy schronu (wymiary w~mm): \SI{159,2}{mm} z~osłoną anteny, \SI{75,6}{mm} szerokości}
+\label{fig:rys_schron}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[height=10cm]{figures/zdjecie_bunkier.jpg}
+\caption{Wydrukowany schron w~działaniu: OLED pokazuje numer schronu, pozycję, licznik nadanych ramek
+i~dwa zagrożenia (WODA, TUNEL) z~przesunięciem w~metrach}\label{fig:zdjecie_bunkier}
+\end{figure}

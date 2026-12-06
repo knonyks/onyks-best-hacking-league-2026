@@ -80,8 +80,8 @@ Kafelki opcji (obrót = wybór, klik = OK, przytrzymanie = zamknij, przycisk 1 =
 - **Zoom**: kafelek `ENKODER` przełącza, co robi obrót enkodera na mapie: przesuw poziomo → pionowo → **ZOOM**
   (w prawo = bliżej, w lewo = dalej). Poziomy zoomu = pliki `terrain_zN.bin` / `roads_zN.bin` na karcie
   (wykrywane przy starcie, w logu `zoom N: ...`). Tryb ZOOM pojawia się, gdy na karcie są co najmniej 2 poziomy:
-  `python maps.py generate --area warsaw --pbf mazowieckie-261204.osm.pbf --zoom 12 13 14 15 16`
-  (z15 ~4×, z16 ~16× większe od z14). Aktualny poziom widać na mapie: `ENK: ... Z14`.
+  `python maps.py generate --area warsaw --pbf mazowieckie-261204.osm.pbf --zoom 12 13 14 15`
+  (z15 ~4× większe od z14). Kod używa poziomów 12–15 (`MIN_ZOOM` / `MAX_ZOOM`), inne pliki na karcie pomija. Aktualny poziom widać na mapie: `ENK: ... Z14`.
 - **LoRa – bunkry** (`USE_LORA 1` w `src/main.cpp`, biblioteka `esp_libraries/lora/bunker_lora`): urządzenie
   tylko **odbiera** (RX) beacony bunkrów – nadajniki są osobnymi urządzeniami, które używają tej samej
   biblioteki (`bunker::buildFrame` + `bunker::Radio::transmit`, 433 MHz, SF9). Na mapie: bunkry (kwadrat + `B1`, `B2`...),

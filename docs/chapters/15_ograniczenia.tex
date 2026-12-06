@@ -1,0 +1,40 @@
+\chapter{Ograniczenia i dalszy rozwój}\label{ch:ograniczenia}
+
+\section{Ograniczenia prototypu}
+
+\begin{description}
+  \item[Liczba schronów.] Prototyp ma dwa schrony, a~trilateracja wymaga co najmniej trzech, które nie stoją
+    w~jednej linii. Oprogramowanie jest na to gotowe; przy dwóch schronach odbiornik rysuje okręgi szacowanej
+    odległości.
+  \item[Dokładność RSSI.] Siła sygnału zależy od otoczenia, ułożenia anten, ciała użytkownika i~odbić. Model
+    trzeba kalibrować w~miejscu użycia, a~pozycja z~schronów jest zgrubna (dziesiątki metrów) -- dlatego próg
+    niezgodności z~GPS wynosi \SI{300}{m}.
+  \item[Wykrywanie zagrożeń.] Zagrożenia są dziś wprowadzane z~konsoli schronu. Interfejs dla czujników
+    (\code{setIncidents()}, \code{addIncident()}) jest gotowy.
+  \item[Zasilanie.] Średni pobór odbiornika to ok.\ \SIrange{0,4}{0,5}{W}, bo ESP32 cały czas pracuje.
+    Przy tym poborze korbka (realnie \SIrange{0,3}{1}{W} z~silnika z~przekładnią) czy panel \SI{1}{}--\SI{2}{W}
+    jedynie wydłużają pracę. Schrony w~prototypie zasilane są z~USB.
+  \item[Wysokość z~barometru.] Zależy od pogody (\SI{1}{hPa} $\approx$ \SI{8}{m}); dla dokładności w~metrach
+    trzeba podać aktualne ciśnienie na poziomie morza.
+  \item[Rozmiar map.] Szczegółowe poziomy (z14, z15) dla dużych obszarów zajmują setki megabajtów i~długo się
+    generują; urządzenie zakłada jeden plik na warstwę i~zoom.
+  \item[Bez potwierdzeń.] Komunikacja jest jednokierunkowa (schron $\rightarrow$ odbiornik); odbiornik nie może
+    zgłosić niczego schronowi.
+\end{description}
+
+\section{Kierunki rozwoju}
+
+\begin{itemize}
+  \item usypianie ESP32 między odświeżeniami e-papieru (obraz nie wymaga zasilania), niższe taktowanie CPU
+        i~okresowe włączanie GPS -- średni pobór rzędu \SIrange{50}{100}{mW}, przy którym minuta kręcenia korbką
+        daje kilkanaście--kilkadziesiąt minut pracy, a~panel \SI{2}{W} latem pokrywa całą dobę;
+  \item czujniki w~schronach (gaz, dym, temperatura, poziom wody) zgłaszające zagrożenia automatycznie;
+  \item zasilanie schronów z~akumulatora i~panelu słonecznego;
+  \item wiadomości zwrotne od użytkownika (SOS, stan zapasów) -- wymaga dwukierunkowego protokołu i~kolejkowania
+        z~zachowaniem limitu czasu nadawania;
+  \item nawigacja do najbliższego bezpiecznego schronu z~omijaniem zagrożeń;
+  \item automatyczny wybór największego zoomu, który ma dane dla bieżącego miejsca (np.\ szczegóły tylko dla
+        regionu, a~poza nim mapa przeglądowa całego kraju);
+  \item filtr pozycji łączący GPS, LoRa i~dane z~akcelerometru / żyroskopu (miejsce na I\textsuperscript{2}C jest
+        wspólne z~barometrem).
+\end{itemize}

@@ -1,0 +1,163 @@
+% ONYKS - dokumentacja techniczna calego projektu (BHL 2026).
+% Kompilacja:  latexmk main.tex   (.latexmkrc wybiera XeLaTeX; albo 2x xelatex main.tex)
+% Font: IBM Plex Sans (tekst) i IBM Plex Mono (kod), SIL OFL 1.1, pliki w fonts/.
+\documentclass[11pt,a4paper,oneside]{report}
+
+\usepackage{iftex}
+\iftutex
+  \usepackage{fontspec}
+  \defaultfontfeatures{Path=fonts/, Extension=.otf, Ligatures=TeX}
+  \setmainfont{IBMPlexSans}[UprightFont=*-Regular, BoldFont=*-Bold,
+    ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic]
+  \setsansfont{IBMPlexSans}[UprightFont=*-Regular, BoldFont=*-Bold,
+    ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic]
+  \setmonofont{IBMPlexMono}[Scale=0.88, UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic,
+    BoldItalicFont=*-Bold]
+  \defaultfontfeatures{Ligatures=TeX}
+\else
+  \usepackage[utf8]{inputenc}
+  \usepackage[T1]{fontenc}
+  \usepackage{lmodern}
+\fi
+\usepackage{microtype}
+
+% Jezyk polski; jesli w instalacji TeX nie ma pakietu polskiego, nazwy rozdzialow ustawiamy recznie.
+\IfFileExists{polish.ldf}{%
+  \usepackage[polish]{babel}%
+}{%
+  \usepackage[english]{babel}%
+  \addto\captionsenglish{%
+    \renewcommand{\contentsname}{Spis treści}%
+    \renewcommand{\listfigurename}{Spis rysunków}%
+    \renewcommand{\listtablename}{Spis tabel}%
+    \renewcommand{\figurename}{Rys.}%
+    \renewcommand{\tablename}{Tabela}%
+    \renewcommand{\chaptername}{Rozdział}%
+    \renewcommand{\appendixname}{Dodatek}%
+    \renewcommand{\partname}{Część}%
+    \renewcommand{\bibname}{Bibliografia}%
+  }%
+}
+
+\AtBeginDocument{\renewcommand{\figurename}{Rys.}}
+\usepackage[margin=2.3cm]{geometry}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\renewcommand{\tabularxcolumn}[1]{>{\raggedright\arraybackslash}p{#1}}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{multirow}
+\usepackage{amsmath,amssymb}
+\iftutex\usepackage[italic]{mathastext}\fi   % litery i cyfry we wzorach w foncie tekstu
+\usepackage{siunitx}
+\usepackage{pdflscape}
+\usepackage[siunitx]{circuitikz}
+\sisetup{output-decimal-marker={,}, group-separator={\,}, mode=text, range-phrase={--}, range-units=single, list-final-separator={ i }, list-pair-separator={ i }, reset-text-family=false, reset-text-series=false, reset-text-shape=false}
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=4pt}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{caption}
+\captionsetup{font=small,labelfont=bf}
+\usepackage{subcaption}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc,backgrounds}
+\usepackage[hidelinks,unicode]{hyperref}
+
+% ------------------------------------------------------------------ wyglad
+\definecolor{onyks}{RGB}{28,40,62}
+\definecolor{accent}{RGB}{196,84,32}
+\definecolor{codebg}{RGB}{246,246,243}
+\definecolor{codecomment}{RGB}{96,120,96}
+\definecolor{codekw}{RGB}{28,60,140}
+
+\titleformat{\chapter}[display]{\normalfont\huge\bfseries\color{onyks}}{\chaptertitlename\ \thechapter}{10pt}{\Huge}
+\titlespacing*{\chapter}{0pt}{-20pt}{20pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\color{onyks}ONYKS -- dokumentacja techniczna}
+\fancyhead[R]{\small\nouppercase{\leftmark}}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\lstset{
+  basicstyle=\ttfamily\footnotesize,
+  backgroundcolor=\color{codebg},
+  frame=single, rulecolor=\color{black!15},
+  keywordstyle=\color{codekw}\bfseries,
+  commentstyle=\color{codecomment}\itshape,
+  stringstyle=\color{accent},
+  columns=fullflexible, keepspaces=true,
+  breaklines=true, breakatwhitespace=true,
+  showstringspaces=false, tabsize=2,
+  xleftmargin=4pt, xrightmargin=4pt, aboveskip=6pt, belowskip=6pt,
+}
+\lstdefinelanguage{ini}{morecomment=[l]{;}, morekeywords={}, sensitive=false}
+
+\DeclareRobustCommand{\code}[1]{\texttt{\detokenize{#1}}}
+\DeclareRobustCommand{\file}[1]{\texttt{\detokenize{#1}}}
+
+\newcommand{\todo}[1]{\par\noindent\colorbox{accent!12}{\parbox{\dimexpr\textwidth-2\fboxsep}{\small\textbf{Do uzupełnienia:} #1}}\par\medskip}
+\newcommand{\placeholder}[2]{\begin{figure}[H]\centering\IfFileExists{figures/#1}{\includegraphics[width=0.8\textwidth]{figures/#1}}{\fbox{\parbox[c][5cm][c]{0.8\textwidth}{\centering\color{accent}\textbf{[ miejsce na rysunek ]}\\[2pt]\small plik: \file{figures/#1}}}}\caption{#2}\label{fig:#1}\end{figure}}
+\newcommand{\screen}[3][0.62]{%
+  \begin{figure}[H]\centering\includegraphics[width=#1\textwidth]{figures/#2}\caption{#3}\label{fig:#2}\end{figure}}
+
+\newenvironment{uwaga}{\par\smallskip\noindent\begin{tabular}{@{}p{\dimexpr\textwidth-2\tabcolsep\relax}@{}}\toprule\small\textbf{Uwaga.}~}{\\\bottomrule\end{tabular}\par\smallskip}
+
+\setlength{\emergencystretch}{3em}
+\usepackage[skip=5pt plus 1pt, indent=0pt]{parskip}   % akapity bez wciec, odstep miedzy nimi
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\hypersetup{pdftitle={ONYKS - dokumentacja techniczna}, pdfauthor={Cyfrowa Banda Swirow ONYKS}}
+
+% ------------------------------------------------------------------
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{1cm}
+  {\Large\color{accent}\textbf{BEST Hacking League 2026 -- kategoria Hardware}\par}
+  \vspace{1.3cm}
+  {\fontsize{38}{44}\selectfont\bfseries\color{onyks} Cyfrowa Banda Świrów\par}
+  \vspace{0.5cm}
+  {\huge sieć schronów LoRa\\[4pt] i nawigator off-grid\par}
+  \vspace{1.1cm}
+  {\LARGE Dokumentacja techniczna projektu\par}
+  \vspace{0.3cm}
+  {\Large sprzęt, firmware, biblioteki, generator map i narzędzia\par}
+  \vfill
+  \includegraphics[width=0.9\textwidth]{figures/screen_nav.png}\par
+  \vfill
+  {\huge\bfseries ONYKS\par}
+  \vspace{0.4cm}
+  {\large \today\par}
+\end{titlepage}
+
+\tableofcontents
+\listoffigures
+\listoftables
+
+\part{Dokumentacja projektu}
+\input{chapters/01_wstep}
+\input{chapters/02_architektura}
+\input{chapters/03_czesci}
+\input{chapters/04_mechanika}
+\input{chapters/05_schemat}
+\input{chapters/06_wytwarzanie}
+
+\part{Oprogramowanie -- opis szczegółowy}
+\input{chapters/10_odbiornik}
+\input{chapters/11_nadajnik}
+\input{chapters/12_biblioteki}
+\input{chapters/13_mapy}
+\input{chapters/14_narzedzia}
+\input{chapters/15_ograniczenia}
+
+\appendix
+\input{chapters/A_konfiguracja}
+
+\end{document}

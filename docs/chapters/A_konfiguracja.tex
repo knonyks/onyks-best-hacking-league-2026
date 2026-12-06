@@ -1,0 +1,96 @@
+\chapter{Ustawienia kompilacji}\label{app:konfiguracja}
+
+Ustawienia są stałymi \texttt{\#define} na początku \file{src/main.cpp} danego projektu. Wartości poniżej
+odpowiadają stanowi repozytorium w~dniu wygenerowania dokumentacji.
+
+\section{Odbiornik -- \texorpdfstring{\file{esp_remote_device/src/main.cpp}}{esp\_remote\_device/src/main.cpp}}
+
+\begin{longtable}{@{}p{0.33\textwidth} p{0.14\textwidth} p{0.47\textwidth}@{}}
+\toprule
+Stała & Wartość & Znaczenie \\
+\midrule\endhead
+\multicolumn{3}{@{}l}{\textbf{GPS}} \\
+\code{GPS_BAUD} & 9600 & prędkość UART modułu \\
+\code{GPS_AUTOBAUD} & 1 & przy włączeniu wykrywa prędkość modułu (do ok.\ \SI{8}{s}) \\
+\code{GPS_POWER_SAVE} & 1 & tryb Power Save u-blox po pierwszym fixie (wymaga linii TX) \\
+\code{GPS_SLEEP_WHEN_OFF} & 0 & uśpienie modułu po wyłączeniu GPS \\
+\code{GPS_ON_AT_START} & 1 & kafelek GPS włączony od startu \\
+\code{GPS_FIX_TIMEOUT_MS} & 5000 & brak ważnej pozycji przez ten czas = fix utracony \\
+\code{GPS_LORA_MAX_DIFF_M} & 300 & różnica GPS--LoRa, przy której GPS jest podejrzany \\
+\code{GPS_MAX_SPEED_MS} & 70 & maksymalna wiarygodna prędkość (skok pozycji) \\
+\code{GPS_SUSPECT_HOLD_MS} & 30000 & jak długo GPS jest podejrzany po skoku \\
+\code{SIM_GPS} & 0 & 0 = prawdziwy GPS, 1 = symulacja, 2 = start z~prawdziwego fixu, potem symulacja \\
+\code{SIM_GPS_PERIOD_MS} & 5000 & co ile krok symulacji \\
+\code{SIM_GPS_STEP_M} & 30 & długość kroku [m] \\
+\code{SIM_GPS_HEADING} & 315 & kierunek ruchu [\si{\degree}] \\
+\code{SIM_GPS_TURN_DEG} & 0 & skręt na krok [\si{\degree}] \\
+\multicolumn{3}{@{}l}{\textbf{Mapa i~nawigacja}} \\
+\code{POS_LAT}, \code{POS_LON} & \num{52,217107}, \num{21,015304} & pozycja do pierwszego fixu (pl.\ Politechniki) \\
+\code{TARGET_LAT}, \code{TARGET_LON} & \num{52,2195}, \num{21,0110} & cel nawigacji \\
+\code{NAV_LAYERS} & \code{ROADS} & warstwy ekranu NAWIGACJA \\
+\code{TERRAIN_LAYERS} & \code{TERRAIN} & warstwy ekranu TEREN \\
+\code{START_ZOOM} & 14 & zoom po starcie (lub najbliższy dostępny) \\
+\code{MIN_ZOOM}, \code{MAX_ZOOM} & 12, 15 & używane poziomy zoomu (inne pliki na karcie są pomijane) \\
+\multicolumn{3}{@{}l}{\textbf{Karta SD}} \\
+\code{SD_FREQ_KHZ} & 10000 & zegar SPI karty \\
+\code{SD_REMOUNT_TRIES} & 3 & próby ponownego zamontowania po błędzie \\
+\code{DIAG_NO_DISPLAY_REFRESH} & 0 & test: brak odświeżania e-papieru \\
+\multicolumn{3}{@{}l}{\textbf{LoRa i~barometr}} \\
+\code{USE_LORA} & 1 & odbiór schronów \\
+\code{LORA_RSSI_AT_1M} & $-40$ & $A$ -- RSSI w~odległości \SI{1}{m} [dBm] (do kalibracji) \\
+\code{LORA_PATH_LOSS_N} & 2,7 & $n$ -- wykładnik tłumienia (do kalibracji) \\
+\code{USE_BARO} & 1 & barometr BMP280 \\
+\code{BARO_READ_MS} & 2000 & okres odczytu \\
+\code{SEA_LEVEL_HPA} & 1013,25 & ciśnienie na poziomie morza dla wysokości \\
+\multicolumn{3}{@{}l}{\textbf{Ekran i~sterowanie}} \\
+\code{MAX_PARTIALS} & 8 & pełne odświeżenie po tylu częściowych \\
+\code{USE_PARTIAL_REFRESH} & 1 & 0 = zawsze pełne odświeżenie \\
+\code{PANEL_SLEEP_MS} & 5000 & uśpienie panelu bez zmian \\
+\code{ENC_STEPS_PER_DETENT} & 4 & zmian A/B na ząbek enkodera (4 lub 2) \\
+\code{ENC_REVERSE} & 1 & odwrócenie kierunku enkodera \\
+\code{LOOP_MS} & 20 & okres pętli głównej \\
+\code{APP_STACK} & 10240 & stos zadania aplikacji [B] \\
+\bottomrule
+\caption{Ustawienia odbiornika}
+\end{longtable}
+
+\subsection*{Parametry interfejsu (\texorpdfstring{\code{ui::Config}}{ui::Config})}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}l l l@{}}
+\toprule
+Pole & Domyślnie & Znaczenie \\
+\midrule
+\code{panPixels} & 32 & przesunięcie mapy na krok enkodera [px] \\
+\code{panSettleMs} & 300 & przerysowanie po zatrzymaniu enkodera [ms] \\
+\code{gpsRedrawPx} & 12 & przerysowanie po przesunięciu pozycji [px] \\
+\code{cursorSize} & 11 & rozmiar strzałki pozycji [px] \\
+\code{maxPartials} & 8 & z~\code{MAX_PARTIALS} \\
+\bottomrule
+\end{tabular}
+\caption{Wybrane pola \code{ui::Config} (\file{app.h})}
+\end{table}
+
+\section{Schron -- \texorpdfstring{\file{esp_bunker_beacon/src/main.cpp}}{esp\_bunker\_beacon/src/main.cpp}}
+
+\begin{longtable}{@{}p{0.33\textwidth} p{0.14\textwidth} p{0.47\textwidth}@{}}
+\toprule
+Stała & Wartość & Znaczenie \\
+\midrule\endhead
+\code{DEFAULT_ID} & 1 & ID przy pierwszym starcie \\
+\code{DEFAULT_LAT}, \code{DEFAULT_LON} & \num{52,2190}, \num{21,0110} & pozycja przy pierwszym starcie \\
+\code{DEFAULT_PERIOD_MS} & 5000 & okres nadawania \\
+\code{DEFAULT_DEMO_INCIDENTS} & 1 & przykładowe zagrożenia przy pierwszym starcie \\
+\code{JITTER_MS} & 1000 & losowe dodatkowe opóźnienie ramki \\
+\code{MIN_PERIOD_MS} & 1000 & najkrótszy okres \\
+\code{MAX_DUTY_PERCENT} & 10 & limit czasu nadawania w~paśmie \SI{433}{MHz} \\
+\code{MAX_STORED_INCIDENTS} & 16 & najwięcej zagrożeń \\
+\code{RADIO_RETRY_MS} & 10000 & ponowna próba uruchomienia radia \\
+\code{USE_OLED} & 1 & ekran OLED \\
+\code{OLED_COL_OFFSET} & 2 & 2 = SH1106 1,3'', 0 = SSD1306 0,96'' \\
+\code{OLED_FLIP_180} & 1 & obraz obrócony o~\ang{180} \\
+\code{OLED_REFRESH_MS} & 1000 & odświeżanie ekranu \\
+\bottomrule
+\caption{Ustawienia schronu}
+\end{longtable}

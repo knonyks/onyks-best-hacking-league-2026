@@ -1,0 +1,39 @@
+\begin{tikzpicture}[
+  font=\small,
+  box/.style={draw=onyks, rounded corners=3pt, fill=onyks!6, minimum width=2.6cm, minimum height=0.9cm, align=center},
+  dev/.style={draw=onyks, thick, rounded corners=5pt, inner sep=8pt},
+  arr/.style={-{Stealth[length=2.5mm]}, thick, onyks},
+  radio/.style={-{Stealth[length=2.5mm]}, thick, accent, dashed},
+]
+% schrony
+\node[box] (b1) at (0,3.0) {Schron B1\\\scriptsize ESP32 + SX1278 + OLED};
+\node[box] (b2) at (0,1.5) {Schron B2};
+\node[box] (b3) at (0,0.0) {Schron B3};
+\node[font=\scriptsize, align=center, text=onyks] at (0,-0.9) {konsola USB:\\ID, pozycja, zagrożenia};
+
+% odbiornik
+\node[box] (lora) at (5.2,2.6) {LoRa RX\\\scriptsize SX1278, SPI3};
+\node[box] (gps)  at (5.2,1.3) {GPS\\\scriptsize NEO-8M, UART2};
+\node[box] (baro) at (5.2,0.0) {Barometr\\\scriptsize BMP280, I\textsuperscript{2}C};
+\node[box, minimum width=3.0cm, minimum height=2.6cm, fill=accent!8] (esp) at (9.0,1.3) {ESP32\\[2pt]\code{ui::App}\\\scriptsize źródło pozycji\\\scriptsize mapa, menu};
+\node[box] (sd)   at (12.6,2.6) {Karta SD\\\scriptsize mapy \code{.bin}};
+\node[box] (epd)  at (12.6,1.3) {E-papier 2,9''\\\scriptsize SSD1680};
+\node[box] (in)   at (12.6,0.0) {Enkoder\\+ 2 przyciski};
+
+\begin{scope}[on background layer]
+\node[dev, fit=(lora)(gps)(baro)(esp)(sd)(epd)(in), label={[text=onyks,font=\bfseries]above:Odbiornik użytkownika}] {};
+\end{scope}
+
+\draw[radio] (b1) -- (lora);
+\node[font=\scriptsize, accent] at (2.75,3.55) {LoRa 433 MHz};
+\draw[radio] (b2) -- (lora);
+\draw[radio] (b3) -- (lora);
+\node[font=\scriptsize, accent, align=center] (sat) at (2.45,-1.0) {satelity\\GNSS};
+\draw[radio] (sat) -- (gps);
+\draw[arr] (lora) -- (esp);
+\draw[arr] (gps) -- (esp);
+\draw[arr] (baro) -- (esp);
+\draw[arr] (sd) -- (esp);
+\draw[arr] (esp) -- (epd);
+\draw[arr] (in) -- (esp);
+\end{tikzpicture}

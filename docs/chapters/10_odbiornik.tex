@@ -1,0 +1,299 @@
+\chapter{Firmware odbiornika}\label{ch:odbiornik}
+
+Katalog \file{esp_remote_device}.
+
+\section{Pliki}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Plik & Zawartość \\
+\midrule
+\file{src/main.cpp} & ustawienia (\texttt{\#define}), start sprzętu krok po kroku, pętla główna, GPS (prawdziwy i~symulowany), LoRa RX, barometr, NVS, diagnostyka \\
+\file{src/app.h}, \file{app.cpp} & \code{ui::App}: wszystkie ekrany, menu, kafelki opcji, źródło pozycji, wykrywanie zakłóceń GPS; bez zależności od ESP-IDF \\
+\file{src/input.h}, \file{input.cpp} & enkoder (przerwania, maszyna stanów) i~przyciski (odpytywanie z~eliminacją drgań) $\rightarrow$ kolejka zdarzeń \code{ui::Key} \\
+\file{src/tetris.h}, \file{tetris.cpp} & logika i~rysowanie gry Tetris; bez zależności od ESP-IDF \\
+\file{src/baro_bmp280.h}, \file{.cpp} & sterownik BMP280 (I\textsuperscript{2}C master) i~trend ciśnienia \code{PressureTrend} \\
+\file{src/sd_probe.h}, \file{.cpp} & niskopoziomowa diagnostyka karty SD (CMD0 / CMD8 / CMD58) z~werdyktem w~logu \\
+\file{include/pins.h} & jedyne miejsce definicji pinów \\
+\file{platformio.ini} & biblioteki z~\file{../esp_libraries}, RadioLib~8, \code{-DRADIOLIB_RELAX_RTOS_TICK=1} \\
+\bottomrule
+\end{tabularx}
+\caption{Pliki firmware odbiornika}
+\end{table}
+
+\section{Start urządzenia}
+
+\code{app_main()} inicjalizuje NVS (pamięć ustawień) i~uruchamia zadanie \code{appTask} z~większym stosem
+(\SI{10}{KiB} -- dekompresja kafelków map potrzebuje więcej niż domyślne zadanie główne). Każdy krok startu jest
+logowany jako \code{[n/5] ... OK / FAILED} wraz z~czasem, więc monitor portu pokazuje dokładnie, gdzie start się
+zatrzymał. Przyczyna ostatniego restartu (np.\ \emph{BROWNOUT}, \emph{TASK WATCHDOG}) jest wypisywana na początku.
+
+\begin{enumerate}[label=\textbf{[\arabic*/5]}]
+  \item \textbf{Magistrala SPI} -- HSPI dla karty SD i~e-papieru; linie CS e-papieru i~LoRa są najpierw
+        ustawiane w~stan wysoki, żeby przy inicjalizacji karty słuchała tylko karta.
+  \item \textbf{Karta SD} -- wewnętrzne podciąganie MISO/MOSI/CS, test \code{sdProbe()} (surowe odpowiedzi karty
+        i~werdykt), montowanie FAT (\SI{10}{MHz}, nigdy nie formatuje), lista plików.
+  \item \textbf{Pliki map} -- wyszukanie poziomów zoomu \code{terrain_z*.bin} / \code{roads_z*.bin} (poziomy 12--15),
+        otwarcie poziomu \code{START_ZOOM} lub najbliższego dostępnego.
+  \item \textbf{E-papier} -- dołączenie do istniejącej magistrali HSPI, odczyt orientacji z~NVS.
+  \item \textbf{Ekrany} -- enkoder i~przyciski, radio LoRa (tryb ciągłego odbioru), barometr, konfiguracja
+        \code{ui::Config}, pierwszy ekran (menu) z~pełnym odświeżeniem.
+\end{enumerate}
+
+Brak karty, plików map, LoRa lub barometru nie zatrzymuje urządzenia -- odpowiednie funkcje są pomijane, a~na
+ekranie mapy pojawia się komunikat (np.\ \code{BRAK KARTY SD}, \code{BRAK MAPY}).
+
+\section{Pętla główna}
+
+Pętla w~\code{appTask} wykonuje się co \SI{20}{ms} (\code{LOOP_MS}, czas oczekiwania na klawisz):
+
+\begin{enumerate}
+  \item \textbf{Klawisze} -- wszystkie zdarzenia z~kolejki naraz, więc szybki obrót enkodera daje jedno
+        przerysowanie.
+  \item \textbf{GPS} -- włączenie / wyłączenie UART zgodnie z~kafelkiem GPS, odczyt NMEA, ewentualnie symulacja,
+        wygaszanie fixu po \SI{5}{s} bez ramki RMC, przekazanie stanu do \code{app.setGps()}.
+  \item \textbf{Orientacja} -- jeśli zmieniono ją kafelkiem EKRAN: ustawienie panelu i~zapis w~NVS.
+  \item \textbf{LoRa} -- odbiór pakietów, \code{Tracker::addPacket()}, trilateracja i~\code{app.setLora()}
+        (po każdym pakiecie oraz co \SI{5}{s}, żeby nieaktywne schrony znikały).
+  \item \textbf{Barometr} -- odczyt co \SI{2}{s}, trend, \code{app.setBaro()}.
+  \item \textbf{Timery i~ekran} -- \code{app.tick()} (grawitacja Tetrisa, przerysowanie po zatrzymaniu enkodera),
+        logowanie zmian zaufania do GPS i~źródła pozycji, \code{app.render()} i~odświeżenie e-papieru;
+        po \SI{5}{s} bez zmian panel przechodzi w~głęboki sen.
+  \item \textbf{Puls co \SI{10}{s}} -- czas pracy, ekran, stan SD / mapy / ekranu, wolna pamięć, barometr,
+        statystyki GPS (bajty, zdania, błędy, satelity, jakość, HDOP), zapas stosu.
+\end{enumerate}
+
+\section{Interfejs użytkownika}
+
+\subsection{Menu}
+
+\screen[0.55]{screen_menu.png}{Menu kafelkowe (orientacja pozioma)}
+
+Kafelki: \textbf{NAWIGACJA} (drogi i~cel), \textbf{TEREN} (poziomice), \textbf{TETRIS},
+\textbf{GPS ON/OFF} (podpis: \code{WYLACZONY}, \code{SZUKAM}, \code{FIX - n SAT}, \code{ZAKLOCONY})
+i~\textbf{EKRAN} (orientacja). Wybrany kafelek jest czarny z~białym napisem. Kolejność wyboru enkoderem jest
+liniowa: górny rząd, potem dolny, po ostatnim -- pierwszy.
+
+\subsection{Sterowanie}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X X X@{}}
+\toprule
+Element & Menu & Nawigacja / Teren & Tetris \\
+\midrule
+Obrót enkodera & wybór kafelka & przesuwanie mapy lub zoom & klocek w~lewo / prawo \\
+Klik enkodera & otwórz / przełącz & kafelki OPCJE & obrót klocka \\
+Przytrzymanie (\SI{0,7}{s}) & -- & tryb enkodera: POZIOMO $\rightarrow$ PIONOWO $\rightarrow$ ZOOM & PAUZA (kafelki) \\
+Przycisk 1 (GPIO16) & -- & powrót do menu & powrót do menu (gra czeka) \\
+Przycisk 2 (GPIO17) & otwórz / przełącz & moja pozycja (gdy jest źródło) & zrzut klocka \\
+\bottomrule
+\end{tabularx}
+\caption{Sterowanie -- wszystko da się obsłużyć samym enkoderem, przyciski są skrótami}
+\end{table}
+
+\subsection{Ekran mapy}
+
+\screen[0.75]{screen_nav.png}{Ekran NAWIGACJA: pozycja z~GPS (strzałka), cel (flaga i~kompas \code{CEL}), schrony B1--B3 z~zagrożeniami, barometr z~ostrzeżeniem przed burzą}
+
+Elementy ekranu mapy (od góry): tryb, stan GPS (\code{GPS n SAT}, \code{SZUKAM GPS}, \code{GPS UTRACONY},
+\code{GPS ZAKLOCONY}, \code{GPS WYL}), tryb enkodera i~zoom (\code{ENK: POZIOMO Z14}), \code{KLIK: OPCJE},
+stan LoRa (\code{LORA: 3 BUNKRY} lub \code{LORA: POZYCJA Z 3}), barometr (\code{1005 HPA 72 m},
+\code{SPADA 3.4/3H}, \code{UWAGA: BURZA}), na dole odległość do celu i~\code{SLEDZE POZYCJE} /
+\code{B2: MOJA POZYCJA}. Kompas w~prawym górnym rogu wskazuje kierunek do celu.
+
+Pozycja użytkownika to zawsze strzałka (\emph{ptaszek}): wskazuje kierunek ruchu, gdy GPS go zna (prędkość
+$>\SI{1,5}{km/h}$), a~po zatrzymaniu zachowuje ostatni kierunek. Schrony to kwadraty z~etykietą \code{B<id>},
+zagrożenia -- krzyżyki z~etykietą \code{TUNEL} / \code{WODA} / \code{OGIEN} / \code{GAZ}. Przy mniej niż trzech
+schronach i~braku pozycji wokół każdego schronu rysowany jest okrąg szacowanej odległości.
+
+\screen[0.62]{screen_nav_two_bunkers.png}{Bez GPS, tylko dwa schrony: brak trilateracji, okręgi szacowanej odległości}
+
+\begin{description}
+  \item[Przesuwanie.] Obrót enkodera przesuwa widok o~32 px na krok, poziomo albo pionowo. Ekran przerysowuje
+    się dopiero \SI{300}{ms} po ostatnim kroku (\code{panSettleMs}), więc szybki obrót nie wywołuje serii
+    odświeżeń. Ręczne przesunięcie wyłącza śledzenie pozycji. Kierunek przesuwania (poziomo / pionowo) i~zoom
+    przełącza przytrzymanie gałki enkodera (skrót) albo kafelek ENKODER w~opcjach; aktualny tryb widać na ekranie
+    (\code{ENK: POZIOMO Z14}).
+  \item[Zoom.] W~trybie enkodera ZOOM obrót w~prawo przybliża, w~lewo oddala -- po kolejnych poziomach, które
+    są na karcie. Zmiana poziomu otwiera inne pliki (\code{openZoom()}); jeśli się nie uda, mapa wraca do
+    poprzedniego poziomu. Tryb ZOOM jest dostępny, gdy na karcie są co najmniej dwa poziomy.
+  \item[Śledzenie.] Gdy jest źródło pozycji (GPS lub LoRa), mapa podąża za użytkownikiem i~przerysowuje się,
+    gdy pozycja przesunie się o~\code{gpsRedrawPx} pikseli (domyślnie 12) albo kierunek zmieni się o~\ang{30}.
+    Przycisk 2 lub kafelek \code{MOJA POZYCJA} wraca na pozycję i~włącza śledzenie.
+\end{description}
+
+\subsection{Kafelki opcji}
+
+\screen[0.62]{screen_nav_options.png}{Kafelki opcji na mapie}
+
+Kafelki opcji to rząd kafelków nałożony na ekran (w~pionie: kolumna). Obrót -- wybór, klik -- OK,
+przytrzymanie -- zamknięcie, przycisk 1 -- menu.
+
+\begin{itemize}
+  \item mapa: \code{WROC DO MAPY}, \code{MOJA POZYCJA} (gdy jest źródło pozycji),
+        \code{ENKODER POZIOMO / PIONOWO / ZOOM}, \code{MENU WYJSCIE};
+  \item Tetris (pauza, gra stoi): \code{GRAJ DALEJ}, \code{NOWA GRA}, \code{MENU WYJSCIE};
+        po końcu gry pojawiają się same: \code{NOWA GRA}, \code{MENU} z~wynikiem w~tytule.
+\end{itemize}
+
+\subsection{Ekran terenu}
+
+\screen[0.62]{screen_terrain.png}{Ekran TEREN: poziomice (tu: płaska Warszawa), schrony i~zagrożenia}
+
+\subsection{Orientacja ekranu}
+
+Kafelek EKRAN przełącza kolejno: \textbf{POZIOMO} $\rightarrow$ \textbf{PIONOWO} $\rightarrow$
+\textbf{POZIOMO 180} $\rightarrow$ \textbf{PIONOWO 180}. Wartość (bit 0 -- pion, bit 1 -- obrót \ang{180}) jest
+zapisywana w~NVS (przestrzeń \code{ui}, klucz \code{orient}). W~pionie obraz ma $128{\times}296$ px
+(\code{MapImage::setSize()}), a~każdy ekran ma układ jednokolumnowy: menu jako pięć kafelków jeden pod drugim,
+kompas pod napisami, kafelki opcji w~kolumnie, Tetris z~większą planszą (kratki \SI{11}{px}).
+Przeliczenie obrazu na pamięć panelu robi sterownik (\code{setPortrait()}, \code{setRotate180()}).
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.3\textwidth}\centering\includegraphics[width=\textwidth]{figures/screen_portrait_menu.png}\caption{menu}\end{subfigure}
+\hspace{1cm}
+\begin{subfigure}{0.3\textwidth}\centering\includegraphics[width=\textwidth]{figures/screen_portrait_nav.png}\caption{nawigacja}\end{subfigure}
+\caption{Orientacja pionowa ($128{\times}296$)}
+\end{figure}
+
+\subsection{Tetris}
+
+\begin{figure}[H]
+\centering
+\begin{subfigure}{0.46\textwidth}\centering\includegraphics[width=\textwidth]{figures/screen_tetris.png}\caption{gra}\end{subfigure}
+\hfill
+\begin{subfigure}{0.46\textwidth}\centering\includegraphics[width=\textwidth]{figures/screen_tetris_pause.png}\caption{pauza}\end{subfigure}
+\caption{Tetris}
+\end{figure}
+
+Plansza $10{\times}20$, siedem klocków jako maski $4{\times}4$ w~czterech obrotach, losowanie \emph{7-bag} (każdy
+klocek raz na siedem, generator xorshift32), proste odbicia od ścian przy obrocie (przesunięcia 0, $-1$, $+1$,
+$-2$, $+2$), cień miejsca lądowania. Punkty: 100 / 300 / 500 / 800 za 1--4 linie razy (poziom + 1), plus
+\num{2} pkt za każdy wiersz zrzutu. Grawitacja jest wolniejsza niż zwykle (\SI{1200}{ms} na poziomie 0,
+\SI{90}{ms} mniej na poziom, minimum \SI{300}{ms}), bo częściowe odświeżenie e-papieru trwa ok.\ \SI{0,7}{s}.
+W~pauzie grawitacja stoi, a~po wznowieniu (\code{resumeAt()}) klocek nie spada od razu.
+
+\section{Odświeżanie e-papieru}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}l r L{8.5cm}@{}}
+\toprule
+Rodzaj & Czas (zmierzony) & Kiedy \\
+\midrule
+pełne (\code{show()}) & \SI{2,9}{s} & zmiana ekranu, koniec gry, co \code{MAX_PARTIALS} (8) częściowych \\
+częściowe (\code{showPartial()}) & \SI{0,7}{s} & menu, przesuwanie mapy, Tetris, nowa pozycja \\
+\bottomrule
+\end{tabular}
+\caption{Polityka odświeżania}
+\end{table}
+
+\code{ui::App::render()} zwraca \code{Refresh::None / Partial / Full}; najważniejsze żądanie wygrywa, a~po
+\code{maxPartials} częściowych odświeżeniach następne jest pełne -- usuwa to \emph{duchy} poprzednich obrazów.
+Przy \code{USE_PARTIAL_REFRESH 0} każde odświeżenie jest pełne (na wypadek panelu, który źle znosi tryb
+częściowy). Po \SI{5}{s} bez zmian panel jest usypiany (\code{display.sleep()}); obraz zostaje na ekranie bez
+zasilania.
+
+\section{GPS}\label{sec:gps-odbiornik}
+
+\subsection{Włączanie modułu}
+
+Po włączeniu kafelka GPS (domyślnie od startu: \code{GPS_ON_AT_START 1}) firmware:
+\begin{enumerate}
+  \item \textbf{testuje linię RX} (\code{probeGpsPin()}): przez \SI{1,1}{s} liczy zmiany stanu na GPIO35, zanim
+        pin przejmie UART. Działający moduł daje setki zmian; \emph{0 zmian, stan wysoki} oznacza linię
+        podłączoną, ale milczącą (zamienione RX/TX albo uśpiony moduł), a~brak sygnału -- brak połączenia;
+  \item \textbf{otwiera UART2} (\num{9600} bodów) i~przy \code{GPS_AUTOBAUD 1} szuka prędkości, z~którą moduł
+        nadaje (9600, 38400, 115200, 57600, 4800, 19200 -- po \SI{1,5}{s}, do dwóch poprawnych zdań NMEA);
+  \item jeśli podłączona jest linia TX do modułu (GPIO2), \textbf{wysyła komendy u-blox UBX}: wybudzenie,
+        ograniczenie zdań NMEA do RMC i~GGA, tryb \emph{Power Save} (sekcja~\ref{sec:gps-nmea}).
+\end{enumerate}
+Gdy dane przychodzą, ale nie ma w~nich zdań NMEA, puls co \SI{10}{s} pokazuje pierwsze bajty szesnastkowo
+(\code{B5 62} oznacza binarny protokół UBX; losowe bajty -- złą prędkość lub zakłócenia).
+
+\subsection{Tryby symulacji}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}c X@{}}
+\toprule
+\code{SIM_GPS} & Działanie \\
+\midrule
+0 & prawdziwy GPS na UART2 (domyślnie) \\
+1 & pełna symulacja: start w~\code{POS_LAT/POS_LON}, bez modułu \\
+2 & pierwsza pozycja z~prawdziwego GPS, potem moduł jest wyłączany, a~pozycja przesuwa się symulacyjnie \\
+\bottomrule
+\end{tabularx}
+\caption{Tryby GPS}
+\end{table}
+
+Symulacja co \code{SIM_GPS_PERIOD_MS} przesuwa pozycję o~\code{SIM_GPS_STEP_M} metrów w~kierunku
+\code{SIM_GPS_HEADING} (opcjonalnie skręcając o~\code{SIM_GPS_TURN_DEG}):
+\[
+  \varphi' = \varphi + \frac{s\cos\theta}{R}, \qquad
+  \lambda' = \lambda + \frac{s\sin\theta}{R\cos\varphi'}, \qquad R = \SI{6371}{km},
+\]
+gdzie $\varphi, \lambda$ -- szerokość i~długość (w~radianach), $s$ -- krok, $\theta$ -- kierunek od północy.
+W~trybie symulacji mapa przerysowuje się przy każdym kroku (\code{gpsRedrawPx = 1}).
+
+\section{LoRa -- odbiór schronów}
+
+Radio SX1278 pracuje w~trybie ciągłego odbioru; pętla główna co \SI{20}{ms} sprawdza linię DIO0
+(\code{Radio::poll()}). Każdy pakiet trafia do \code{bunker::Tracker} (sekcja~\ref{sec:bunker-lora}), a~w~logu:
+\begin{lstlisting}
+LoRa: bunker 2 (52.216500 21.015000) RSSI -78.5 dBm SNR 7.2 -> ~152 m, 0 incident(s), 1 lost
+LoRa position: 52.2180012 21.0129987 (3 bunkers)
+\end{lstlisting}
+Model odległości (\code{LORA_RSSI_AT_1M}, \code{LORA_PATH_LOSS_N}) trzeba skalibrować na miejscu
+(sekcja~\ref{sec:kalibracja}).
+
+\section{Barometr}
+
+BMP280 pracuje w~trybie ciągłym (pomiar co \SI{0,5}{s}, filtr IIR $\times16$), firmware odczytuje go co
+\SI{2}{s}. Wysokość liczona jest z~modelu atmosfery standardowej:
+\[
+  h = 44330\left(1 - \left(\frac{p}{p_0}\right)^{0,1903}\right)\ \mathrm{m},
+\]
+gdzie $p_0$ = \code{SEA_LEVEL_HPA} (domyślnie \SI{1013,25}{hPa}). Zmiana pogody o~\SI{1}{hPa} przesuwa wynik
+o~ok.\ \SI{8}{m}; dla dokładności trzeba wpisać aktualne ciśnienie na poziomie morza.
+
+\code{PressureTrend} zapisuje jedną próbkę co \SI{10}{min} w~buforze 19 miejsc (\SI{3}{h}). Po co najmniej
+godzinie zmiana jest skalowana do \SI{3}{h}:
+\[
+  \Delta p_{3h} = (p_{\text{najnowsza}} - p_{\text{najstarsza}}) \cdot \frac{\SI{3}{h}}{t_{\text{najnowsza}} - t_{\text{najstarsza}}}.
+\]
+Na mapie: \code{CISN. STALE} ($|\Delta p_{3h}| < \SI{0,5}{hPa}$), \code{SPADA x/3H} lub \code{ROSNIE x/3H};
+spadek o~co najmniej \SI{3}{hPa} w~\SI{3}{h} (\code{STORM_DROP_HPA}) -- zapowiedź burzy lub silnego wiatru --
+daje \code{UWAGA: BURZA}.
+
+\section{Odporność na błędy karty SD}
+
+W~prototypie karta potrafiła przestać odpowiadać po odświeżeniu e-papieru (\code{sdmmc_read_blocks failed (0x107)},
+czyli \emph{timeout}). Przyczyną był spadek napięcia na module SD zasilanym z~\SI{3,3}{V}; ostateczne rozwiązanie
+to zasilanie \SI{5}{V} (sekcja~\ref{sec:zasilanie}). Firmware dodatkowo:
+\begin{itemize}
+  \item przy błędzie odczytu mapy (\code{IoError}) lub zamkniętych plikach zamyka pliki, odmontowuje kartę
+        i~montuje ją ponownie do \code{SD_REMOUNT_TRIES} (3) razy z~rosnącą przerwą (100, 200, \SI{300}{ms}),
+        po czym ponawia wczytanie mapy (\code{remountSd()} wywoływane przez \code{ui::Config::recoverStorage});
+  \item wyświetla przyczynę pod napisem \code{BLAD MAPY} (np.\ \code{FILE MISSING OR SD READ ERROR});
+  \item ma przełącznik testowy \code{DIAG_NO_DISPLAY_REFRESH 1}, który wyłącza odświeżanie e-papieru -- jeśli
+        wtedy mapa wczytuje się bez błędów, winne jest zasilanie lub zakłócenia od ekranu.
+\end{itemize}
+
+\section{Enkoder i przyciski}
+
+\begin{description}
+  \item[Enkoder.] Przerwania na obu zboczach linii A i~B. Dekoder to maszyna stanów (wg biblioteki
+    \emph{rotary} B.~Buxtona): krok jest zgłaszany dopiero po pełnej, poprawnej sekwencji zmian A/B do
+    następnego położenia spoczynkowego. Drgania styków i~zawrócenie gałki w~pół drogi nie dają kroku -- w~odróżnieniu
+    od zwykłego liczenia zboczy, które dawało kroki w~złą stronę. Dwie tabele: pełny krok (4 zmiany na
+    \emph{ząbek}, \code{ENC_STEPS_PER_DETENT 4}) i~półkrok (2 zmiany). Kierunek odwraca \code{ENC_REVERSE}.
+  \item[Przyciski.] Odpytywanie co \SI{5}{ms} timerem \code{esp_timer}; stan musi być stały przez 4 próbki
+    (\SI{20}{ms}). Przyciski 1 i~2 zgłaszają zdarzenie przy wciśnięciu. Przycisk enkodera zgłasza
+    \code{Key::Press} przy puszczeniu (dopiero wtedy wiadomo, że nie było przytrzymania) albo \code{Key::Hold}
+    po \SI{700}{ms} trzymania.
+\end{description}

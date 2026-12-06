@@ -1,0 +1,18 @@
+*.aux
+*.log
+*.out
+*.toc
+*.lof
+*.lot
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+main.pdf
+figures/gen_screens
+figures/pbm/
+
+# the root .gitignore ignores *.png - keep the figures of this document
+!figures/*.png
+
+# fonty w fonts/ (IBM Plex, OFL) SA w repo
+!fonts/*.otf

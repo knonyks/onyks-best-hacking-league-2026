@@ -1,0 +1,17 @@
+\begin{tikzpicture}[font=\small, node distance=0.55cm and 1.2cm,
+  dec/.style={diamond, draw=onyks, fill=onyks!5, aspect=2.6, inner sep=1pt, align=center, text width=3.1cm},
+  res/.style={draw=onyks, rounded corners=3pt, fill=accent!10, align=center, minimum height=0.8cm, text width=3.6cm},
+  arr/.style={-{Stealth[length=2.2mm]}, thick, onyks}]
+\node[dec] (d1) {GPS włączony\\i~ma aktualny fix?};
+\node[dec, below=of d1] (d2) {fix wiarygodny?\\\scriptsize (brak skoku, zgodny z~LoRa)};
+\node[res, right=of d2] (gps) {\textbf{1. GPS}\\\scriptsize strzałka = kierunek ruchu};
+\node[dec, below=of d2] (d3) {trilateracja\\z~$\geq 3$ schronów?};
+\node[res, right=of d3] (lora) {\textbf{2. LoRa}\\\scriptsize \code{LORA: POZYCJA Z n}};
+\node[res, below=of d3] (last) {\textbf{3. Ostatnia pewna pozycja}\\\scriptsize (na starcie: \code{POS_LAT/LON})};
+\draw[arr] (d1) -- node[left]{tak} (d2);
+\draw[arr] (d2) -- node[above]{tak} (gps);
+\draw[arr] (d2) -- node[left]{nie: \code{GPS ZAKLOCONY}} (d3);
+\draw[arr] (d1.west) -- ++(-1.2,0) |- node[pos=0.25,left]{nie} (d3.west);
+\draw[arr] (d3) -- node[above]{tak} (lora);
+\draw[arr] (d3) -- node[left]{nie} (last);
+\end{tikzpicture}

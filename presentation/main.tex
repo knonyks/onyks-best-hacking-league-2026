@@ -1,0 +1,372 @@
+% ONYKS - prezentacja projektu (BEST Hacking League 2026, kategoria Hardware)
+% Kompilacja:  latexmk main.tex   (.latexmkrc wybiera XeLaTeX)
+% Font IBM Plex i rysunki są brane z ../docs (fonts/, figures/) - jedno źródło dla dokumentacji i prezentacji.
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage{fontspec}
+\defaultfontfeatures{Path=../docs/fonts/, Extension=.otf, Ligatures=TeX}
+\setsansfont{IBMPlexSans}[UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic]
+\setmainfont{IBMPlexSans}[UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic, BoldItalicFont=*-BoldItalic]
+\setmonofont{IBMPlexMono}[Scale=0.88, UprightFont=*-Regular, BoldFont=*-Bold, ItalicFont=*-Italic]
+\newfontfamily\semibold{IBMPlexSans}[UprightFont=*-SemiBold]
+\defaultfontfeatures{Ligatures=TeX}
+\usefonttheme{professionalfonts}
+
+\IfFileExists{polish.ldf}{\usepackage[polish]{babel}}{\usepackage[english]{babel}}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{amssymb}
+\usepackage{tabularx}
+\usepackage{siunitx}
+\sisetup{output-decimal-marker={,}, group-separator={\,}, mode=text, range-phrase={--}, range-units=single,
+  reset-text-family=false, reset-text-series=false, reset-text-shape=false}
+\usepackage[siunitx]{circuitikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,calc,backgrounds}
+\graphicspath{{figures/}{../docs/figures/}}
+
+% ------------------------------------------------------------------ wygląd (kolory jak w dokumentacji)
+\definecolor{onyks}{RGB}{28,40,62}
+\definecolor{accent}{RGB}{196,84,32}
+\definecolor{paper}{RGB}{232,230,222}
+\setbeamercolor{normal text}{fg=onyks!90!black, bg=white}
+\setbeamercolor{structure}{fg=onyks}
+\setbeamercolor{frametitle}{fg=onyks, bg=white}
+\setbeamercolor{alerted text}{fg=accent}
+\setbeamercolor{itemize item}{fg=accent}
+\setbeamercolor{enumerate item}{fg=accent}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{itemize item}{\raisebox{0.15ex}{\rule{0.45em}{0.45em}}}
+\setbeamertemplate{itemize subitem}{\textendash}
+\setbeamertemplate{enumerate item}{\insertenumlabel.}
+\setbeamerfont{frametitle}{size=\Large, series=\bfseries}
+\setbeamertemplate{frametitle}{%
+  \vskip8pt\hskip2pt\insertframetitle\par\vskip2pt
+  \hskip2pt{\color{accent}\rule{2.2cm}{2.5pt}}\vskip2pt}
+\setbeamertemplate{footline}{%
+  \leavevmode\hbox to\paperwidth{\hskip1.2em{\scriptsize\color{onyks!55}ONYKS \textbar\ Cyfrowa Banda Świrów}\hfill
+  {\scriptsize\color{onyks!55}\insertframenumber\,/\,\inserttotalframenumber}\hskip1.6em}\vskip6pt}
+\setlength{\leftmargini}{1.1em}
+
+\DeclareRobustCommand{\code}[1]{\texttt{\detokenize{#1}}}
+\DeclareRobustCommand{\file}[1]{\texttt{\detokenize{#1}}}
+% zrzut ekranu e-papieru w ramce
+\newcommand{\epd}[2][\linewidth]{{\setlength{\fboxsep}{0pt}\color{onyks!40}\fbox{\includegraphics[width=#1]{#2}}}}
+% duża liczba z podpisem
+\newcommand{\stat}[2]{\begin{minipage}[t]{\linewidth}\centering{\Huge\bfseries\color{accent}#1}\\[2pt]{\small #2}\end{minipage}}
+% miejsce na zdjęcie, dopóki pliku nie ma
+\newcommand{\photo}[3][\linewidth]{\IfFileExists{../docs/figures/#2}{\includegraphics[width=#1,height=#3,keepaspectratio]{#2}}%
+  {\setlength{\fboxsep}{0pt}\color{accent}\fbox{\parbox[c][#3][c]{#1}{\centering\small[ zdjęcie: \file{docs/figures/#2} ]}}}}
+
+\title{ONYKS}
+\subtitle{sieć schronów LoRa i nawigator off-grid}
+\author{Cyfrowa Banda Świrów}
+\date{BEST Hacking League 2026 -- kategoria Hardware}
+
+\begin{document}
+
+% ================================================================== 1
+{\setbeamertemplate{footline}{}
+\begin{frame}[plain]
+\begin{columns}[c]
+\column{0.5\textwidth}
+  {\color{accent}\small\bfseries BEST Hacking League 2026 -- Hardware}\par\vskip14pt
+  {\fontsize{40}{44}\selectfont\bfseries ONYKS\par}\vskip6pt
+  {\Large sieć schronów LoRa\\ i nawigator off-grid\par}\vskip22pt
+  {\large\semibold Cyfrowa Banda Świrów\par}
+\column{0.46\textwidth}
+  \centering\includegraphics[width=0.92\linewidth]{logo_onyks.png}\par\vskip14pt
+  \epd[0.92\linewidth]{screen_nav.png}
+\end{columns}
+\end{frame}}
+
+% ================================================================== 2
+\begin{frame}{Problem: kryzys bez infrastruktury}
+\begin{columns}[T]
+\column{0.56\textwidth}
+\begin{itemize}\setlength{\itemsep}{8pt}
+  \item Blackout, konflikt, katastrofa -- \alert{nie działa} sieć komórkowa, internet ani zasilanie.
+  \item Sygnał GPS bywa \alert{zagłuszany albo fałszowany} -- telefon pokazuje złą pozycję.
+  \item Ludzie muszą wiedzieć dwie rzeczy:
+    \begin{itemize}
+      \item gdzie jest \textbf{najbliższy schron},
+      \item jakie \textbf{zagrożenia} są po drodze (pożar, gaz, woda, zawalony tunel).
+    \end{itemize}
+\end{itemize}
+\column{0.4\textwidth}
+\vskip6pt
+\stat{0}{sieci komórkowej i internetu}\par\vskip14pt
+\stat{0}{prądu z sieci}\par\vskip14pt
+\stat{?}{czy GPS mówi prawdę}
+\end{columns}
+\end{frame}
+
+% ================================================================== 2b
+\begin{frame}{Wymagania konkursu -- spełnione}
+\small
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{0.34\linewidth} >{\raggedright\arraybackslash}p{0.56\linewidth} c@{}}
+\toprule
+Wymaganie & ONYKS & \\
+\midrule
+Platforma & ESP32 DevKit (zamiennik Arduino) & {\color{accent}\checkmark} \\
+$\geq 2$ czujniki & barometr BME280, odbiornik GPS (+ pomiar RSSI) & {\color{accent}\checkmark} \\
+Element wykonawczy / radio & LoRa SX1278 \SI{433}{MHz}, e-papier, OLED, LED & {\color{accent}\checkmark} \\
+Off-grid & akumulator + wajcha, radio zamiast internetu, mapy offline & {\color{accent}\checkmark} \\
+Prototyp systemu & odbiornik + schrony, obudowy z~druku 3D & {\color{accent}\checkmark} \\
+Dokumentacja i~prezentacja & PDF (LaTeX) & {\color{accent}\checkmark} \\
+\bottomrule
+\end{tabular}
+\end{frame}
+
+% ================================================================== 3
+\begin{frame}{Rozwiązanie: dwa rodzaje urządzeń, jedno radio}
+\begin{columns}[T]
+\column{0.38\textwidth}
+\textbf{Schrony} (nadajniki)\\[2pt]
+\small stacjonarne ESP32 + LoRa \SI{433}{MHz} + OLED; co ok.\ \SI{5}{s} nadają ID, pozycję i~listę zagrożeń.\par\vskip10pt
+\normalsize\textbf{Odbiornik} (przenośny)\\[2pt]
+\small e-papier, mapa offline z~karty SD, GPS, LoRa, barometr, akumulator ładowany wajchą; pokazuje drogę do celu.\par\vskip10pt
+\normalsize Bez internetu, bez operatora, bez serwera -- \alert{tylko radio}.
+\column{0.6\textwidth}
+\centering\resizebox{\linewidth}{!}{\input{figures/arch.tex}}
+\end{columns}
+\end{frame}
+
+% ================================================================== 4
+\begin{frame}{Jak to działa}
+\begin{columns}[T]
+\column{0.52\textwidth}
+\small
+\begin{enumerate}\setlength{\itemsep}{3pt}
+  \item \textbf{Schron nadaje} krótką ramkę LoRa: ID, pozycja, zagrożenia.
+  \item \textbf{Odbiornik słucha}, pamięta do 8 schronów i~mierzy siłę sygnału (RSSI).
+  \item \textbf{Mapa} offline: drogi lub poziomice, schrony, zagrożenia, strzałka użytkownika.
+  \item \textbf{Pozycja} z~GPS, a~gdy GPS kłamie -- z~trilateracji RSSI.
+  \item \textbf{Barometr} liczy trend ciśnienia i~ostrzega przed burzą.
+  \item \textbf{Obsługa} jednym enkoderem i~dwoma przyciskami.
+\end{enumerate}
+\column{0.45\textwidth}
+\centering\epd{screen_nav.png}\par\vskip4pt
+{\scriptsize ekran NAWIGACJA: schrony B1--B3 z~zagrożeniami, cel, kompas, barometr}
+\end{columns}
+\end{frame}
+
+% ================================================================== 5
+\begin{frame}{Pozycja, gdy GPS kłamie}
+\begin{columns}[T]
+\column{0.46\textwidth}
+\small
+\begin{itemize}\setlength{\itemsep}{6pt}
+  \item GPS jest \alert{podejrzany}, gdy pozycja skacze szybciej niż \SI{70}{m/s} albo różni się od pozycji z~LoRa
+        o~ponad \SI{300}{m}.
+  \item Wtedy pozycja pochodzi z~\textbf{trilateracji}: odległość z~RSSI (model log-distance, mediana
+        7 pomiarów), metoda najmniejszych kwadratów z~$\geq 3$ schronów.
+  \item Na koniec -- ostatnia pewna pozycja.
+\end{itemize}
+\column{0.52\textwidth}
+\centering\resizebox{\linewidth}{!}{\input{figures/zrodlo_pozycji.tex}}
+\end{columns}
+\end{frame}
+
+% ================================================================== 6
+\begin{frame}{Schron i protokół radiowy}
+\begin{columns}[T]
+\column{0.52\textwidth}
+\small
+\begin{itemize}\setlength{\itemsep}{4pt}
+  \item Ramka \emph{Schron LoRa}: \textbf{\SI{12}{B}} nagłówka + \textbf{\SI{5}{B}} na zagrożenie
+        (typ i~przesunięcie w~metrach).
+  \item LoRa \SI{433}{MHz}, SF9, BW \SI{125}{kHz}, CR~4/7.
+  \item Limit pasma w~UE: \alert{10\,\% czasu nadawania} -- firmware sam liczy czas ramki i~wydłuża okres.
+  \item Wspólna biblioteka \code{bunker_lora} po obu stronach.
+\end{itemize}
+\column{0.46\textwidth}
+\small
+\begin{tabular}{@{}r r r@{}}
+\toprule
+Zagrożenia & Ramka & Czas w eterze \\
+\midrule
+0  & \SI{12}{B} & \SI{169}{ms} \\
+2  & \SI{22}{B} & \SI{255}{ms} \\
+16 & \SI{92}{B} & \SI{685}{ms} \\
+\bottomrule
+\end{tabular}\par\vskip10pt
+\normalsize Odbiornik tylko słucha -- \alert{dowolnie wielu} użytkowników nie zajmuje pasma.
+\end{columns}
+\end{frame}
+
+% ================================================================== 7
+\begin{frame}{Mapy offline na karcie SD}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\small
+\begin{itemize}\setlength{\itemsep}{5pt}
+  \item Własny generator \code{maps.py}: drogi z~\textbf{OpenStreetMap}, poziomice z~modelu terenu
+        \textbf{Copernicus GLO-30}.
+  \item 1-bitowe kafelki pod e-papier, kompresja zlib, własny format \code{BHLM}.
+  \item 4 poziomy przybliżenia (\textbf{zoom 12--15}), przewijanie enkoderem.
+  \item Warszawa: od \SI{0,26}{MB} (z12) do \SI{4,6}{MB} (z15); cała Polska w~małych zoomach.
+\end{itemize}
+\column{0.46\textwidth}
+\centering
+\epd[0.72\linewidth]{screen_terrain.png}\par\vskip2pt{\scriptsize ekran TEREN -- poziomice}\par\vskip6pt
+\epd[0.72\linewidth]{screen_nav_two_bunkers.png}\par\vskip3pt{\scriptsize bez GPS: okręgi odległości od schronów}
+\end{columns}
+\end{frame}
+
+% ================================================================== 8
+\begin{frame}{Interfejs: e-papier, enkoder, dwa przyciski}
+\begin{columns}[T]
+\column{0.3\textwidth}
+\footnotesize
+\begin{itemize}\setlength{\itemsep}{3pt}
+  \item Obrót: wybór kafelka / przewijanie mapy.
+  \item Klik: OK; przytrzymanie na mapie: tryb poziomo / pionowo / zoom.
+  \item B1: menu, B2: moja pozycja.
+  \item Odświeżanie \SI{0,7}{s}, pełne \SI{2,9}{s}; obraz zostaje bez prądu.
+\end{itemize}
+\column{0.68\textwidth}
+\centering
+\begin{tabular}{@{}c c@{}}
+\epd[0.46\linewidth]{screen_menu.png} & \epd[0.46\linewidth]{screen_nav_options.png} \\[6pt]
+\epd[0.46\linewidth]{screen_tetris.png} & \epd[0.46\linewidth]{screen_tetris_pause.png} \\
+\end{tabular}
+\end{columns}
+\end{frame}
+
+% ================================================================== 9
+\begin{frame}{Sprzęt odbiornika}
+\small
+\begin{columns}[T]
+\column{0.55\textwidth}
+\begin{tabular}{@{}l l@{}}
+\toprule
+Element & Model \\
+\midrule
+Mikrokontroler & ESP32 DevKit (WROOM-32) \\
+Radio & SX1278 LoRa \SI{433}{MHz} \\
+Ekran & e-papier 2,9'' $296{\times}128$ (SSD1680) \\
+Mapy & czytnik microSD, FAT32 \\
+Pozycja & u-blox NEO-6M/8M \\
+Pogoda & barometr BMP280 \\
+Sterowanie & enkoder KY-040 + 2 przyciski \\
+Zasilanie & Li-ion + TP4056 + step-up \SI{5}{V} \\
+Ładowanie & USB lub \textbf{wajcha} \\
+\bottomrule
+\end{tabular}
+\column{0.41\textwidth}
+\textbf{Oszczędzanie energii}\par\vskip4pt
+\begin{itemize}\setlength{\itemsep}{4pt}
+  \item e-papier: prąd tylko przy zmianie obrazu,
+  \item GPS w~trybie \emph{Power Save} (3--4$\times$ mniej),
+  \item \alert{wajcha}: silnik DC \SI{6}{V} 1:48 jako prądnica + dioda Schottky'ego ładuje akumulator bez sieci \SI{230}{V}.
+\end{itemize}
+\vskip6pt
+
+\end{columns}
+\end{frame}
+
+% ================================================================== 10
+\begin{frame}{Schemat elektroniczny odbiornika}
+\centering
+\resizebox{!}{0.78\textheight}{\input{../docs/figures/schemat_odbiornik.tex}}
+\end{frame}
+
+% ================================================================== 11a
+\begin{frame}{Obudowa odbiornika (CAD)}
+\centering
+\begin{tabular}{@{}c c c c@{}}
+\includegraphics[height=0.54\textheight]{cad_obudowa_widok.png} &
+\includegraphics[height=0.54\textheight]{cad_obudowa_przod.png} &
+\includegraphics[height=0.54\textheight]{cad_obudowa_bok.png} &
+\includegraphics[height=0.34\textheight]{cad_obudowa_gora.png} \\[2pt]
+\scriptsize widok ogólny & \scriptsize przód & \scriptsize bok & \scriptsize góra \\
+\end{tabular}\par\vskip8pt
+\small Okno na e-papier i~gałka enkodera z~przodu, wypust na antenę \SI{433}{MHz}, druk 3D (FDM).
+\end{frame}
+
+% ================================================================== 11b
+\begin{frame}{Schron (nadajnik)}
+\begin{columns}[c]
+\column{0.3\textwidth}
+\centering\includegraphics[height=0.68\textheight]{zdjecie_bunkier.jpg}
+\column{0.36\textwidth}
+\centering
+\includegraphics[width=0.47\linewidth]{cad_bunkier_widok.png}\hfill
+\includegraphics[width=0.47\linewidth]{cad_bunkier_tyl.png}\par\vskip2pt
+{\scriptsize model 3D: przód i~tył}
+\column{0.3\textwidth}
+\small
+\begin{itemize}\setlength{\itemsep}{4pt}
+  \item ESP32 + SX1278 + OLED, zasilanie USB,
+  \item obudowa z~druku 3D z~osłoną anteny \SI{433}{MHz},
+  \item OLED: ID, pozycja, licznik ramek, lista zagrożeń.
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% ================================================================== 11c
+\begin{frame}{Rysunki techniczne obudów}
+\begin{columns}[c]
+\column{0.52\textwidth}
+\centering\includegraphics[width=\linewidth,trim=0 32 0 0,clip]{rys_odbiornik_wymiary.pdf}\par
+{\scriptsize odbiornik: 156 × 76 × 66,34 mm}
+\column{0.46\textwidth}
+\centering\includegraphics[width=\linewidth]{rys_schron_wymiary.pdf}\par
+{\scriptsize schron: 159,2 × 75,6 mm}
+\end{columns}
+\vskip6pt
+\centering\small Obie obudowy z~druku 3D (FDM, PLA), ścianki skręcone śrubami w~narożnikach.
+\end{frame}
+
+% ================================================================== 11
+\begin{frame}{Jak zbudowaliśmy prototyp}
+\begin{columns}[T]
+\column{0.5\textwidth}
+\small
+\begin{enumerate}\setlength{\itemsep}{4pt}
+  \item Każdy moduł uruchomiony \textbf{osobno na płytce stykowej}, z~testami i~logiem każdego kroku startu.
+  \item Dwie magistrale SPI, GPS na UART2, piny zebrane w~jednym \file{pins.h}.
+  \item \textbf{Lutowanie THT} na płytce uniwersalnej, moduły w~gniazdach goldpin.
+  \item \textbf{Obudowa} zaprojektowana w~CAD, druk 3D (FDM).
+  \item Logika UI, protokół i~trilateracja testowane \textbf{na PC w~symulatorze}.
+\end{enumerate}
+\column{0.46\textwidth}
+\centering
+\photo{zdjecie_odbiornik.jpg}{0.62\textheight}
+\end{columns}
+\end{frame}
+
+% ================================================================== 12
+\begin{frame}{Ograniczenia i dalszy rozwój}
+\begin{columns}[T]
+\column{0.48\textwidth}
+\textbf{Dziś}\par\vskip4pt
+\begin{itemize}\setlength{\itemsep}{4pt}
+  \item trilateracja wymaga $\geq 3$ schronów nie w~jednej linii,
+  \item RSSI daje dokładność rzędu dziesiątek metrów -- trzeba kalibrować,
+  \item zagrożenia wpisywane z~konsoli schronu,
+  \item komunikacja jednokierunkowa.
+\end{itemize}
+\column{0.48\textwidth}
+\textbf{Dalej}\par\vskip4pt
+\begin{itemize}\setlength{\itemsep}{4pt}
+  \item czujniki w~schronach (gaz, dym, temperatura, poziom wody),
+  \item zasilanie schronów z~akumulatora i~panelu słonecznego,
+  \item SOS i~wiadomości zwrotne od użytkownika,
+  \item nawigacja do najbliższego bezpiecznego schronu z~omijaniem zagrożeń.
+\end{itemize}
+\end{columns}
+\end{frame}
+
+% ================================================================== 13
+{\setbeamertemplate{footline}{}
+\begin{frame}[plain]
+\centering
+\includegraphics[width=0.32\linewidth]{logo_onyks.png}\par\vskip14pt
+{\fontsize{30}{34}\selectfont\bfseries Dziękujemy!\par}\vskip8pt
+{\Large pytania?\par}\vskip16pt
+{\large\semibold Cyfrowa Banda Świrów\par}\vskip2pt
+{\small\color{onyks!60}BEST Hacking League 2026 -- kategoria Hardware}
+\end{frame}}
+
+\end{document}

@@ -1,0 +1,120 @@
+\chapter{Generator map}\label{ch:mapy}
+
+\file{generate_nav_and_terrain/maps.py} tworzy 1-bitowe kafelki map dla e-papieru i~zapisuje je w~formacie BHLM
+(sekcja~\ref{sec:format-bhlm}): dla każdego poziomu zoomu dwa pliki, \code{terrain_zN.bin} i~\code{roads_zN.bin}.
+Wymagania: \code{numpy}, \code{pillow}, \code{scipy}, \code{rasterio}, a~dla plików PBF -- \code{osmium}.
+
+\section{Źródła danych}
+
+\begin{description}
+  \item[Drogi] -- OpenStreetMap: z~pliku \code{.osm.pbf} (np.\ województwo lub cała Polska z~Geofabrik) albo
+    pobierane przez Overpass API (trzy serwery zapasowe, pamięć podręczna w~\file{cache/}).
+    \copyright\ OpenStreetMap contributors, licencja ODbL.
+  \item[Teren] -- numeryczny model terenu Copernicus DEM GLO-30 (siatka ok.\ \SI{30}{m}), pobierany jako kafelki
+    \ang{1}$\times$\ang{1} GeoTIFF z~publicznego zasobu AWS i~zapamiętywany w~\file{cache/dem}.
+    \copyright\ DLR e.V.\ 2010--2014 i~Airbus Defence and Space GmbH 2014--2018, program Copernicus (UE, ESA).
+\end{description}
+
+\section{Warstwa dróg}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}c X l@{}}
+\toprule
+Klasa & Obiekty OSM & Styl \\
+\midrule
+0 & \code{motorway}, \code{trunk} (+ \code{_link}) & \SI{5}{px}, podwójna linia \\
+1 & \code{primary}, \code{secondary} & \SI{3}{px} \\
+2 & \code{tertiary}, \code{unclassified}, \code{residential}, \code{living_street}, \code{pedestrian}, \code{service} & \SI{1}{px} \\
+3 & \code{track}, \code{path}, \code{footway}, \code{cycleway}, \code{bridleway}, \code{steps} & \SI{1}{px}, kreski 2/2 \\
+4 & kolej (\code{rail}, \code{light_rail}, \code{narrow_gauge}) & \SI{1}{px}, kreski 5/3 \\
+5 & rzeki i~kanały & \SI{2}{px} \\
+6 & strumienie & \SI{1}{px} \\
+\bottomrule
+\end{tabularx}
+\caption{Klasy linii i~ich wygląd}
+\end{table}
+
+Pomijane są obszary (\code{area=yes}), drobne drogi serwisowe (parkingi, podjazdy) i~bocznice. Klasy rysowane są
+od najmniej ważnych, więc autostrady i~drogi główne leżą na wierzchu.
+
+\section{Warstwa terenu}
+
+\begin{enumerate}
+  \item Wysokości są próbkowane z~modelu dla każdego piksela (interpolacja dwuliniowa) i~wygładzane filtrem
+        Gaussa o~promieniu \code{--smoothing} komórek siatki \SI{30}{m}.
+  \item \textbf{Poziomice}: wysokość dzielona jest na pasy co \code{--interval} metrów (domyślnie \SI{10}{m});
+        piksel na granicy pasów (po niższej stronie) staje się czarny, a~co \code{--major-every} (5) poziomica
+        jest pogrubiona.
+  \item Usuwane są drobne fragmenty krótsze niż \code{--min-contour} pikseli (szum modelu), etykietowaniem
+        składowych spójnych.
+  \item Opcjonalnie \textbf{cieniowanie stoków} (\code{--terrain hillshade} lub \code{both}): oświetlenie
+        z~północnego zachodu pod kątem \ang{45}, przekształcone na 1 bit ditheringiem macierzą Bayera $8\times8$.
+\end{enumerate}
+
+Rendering odbywa się blokami $8\times8$ kafelków z~marginesem (bez szwów przy wygładzaniu) równolegle na wszystkich
+rdzeniach procesora; bloki są sortowane według komórki modelu terenu, żeby procesy ponownie używały wczytanych
+danych.
+
+\section{Użycie}
+
+\begin{lstlisting}
+# Warsaw, roads from Overpass
+python maps.py generate --area warsaw --out sdcard
+
+# several zoom levels from a PBF file
+python maps.py generate --area warsaw --pbf mazowieckie-261204.osm.pbf --zoom 12 13 14 15
+
+# all of Poland, overview levels only, sparser contours
+python maps.py generate --area poland --pbf poland-latest.osm.pbf --zoom 12 13 --interval 50
+
+# preview of one 296x128 screen without the device
+python maps.py preview --dir sdcard --lat 52.2297 --lon 21.0122
+\end{lstlisting}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Opcja & Znaczenie \\
+\midrule
+\code{--area warsaw|poland}, \code{--bbox W S E N} & obszar (z~samym \code{--pbf}: cały plik) \\
+\code{--zoom N [N ...]} & poziomy zoomu (domyślnie 14) \\
+\code{--layers terrain roads} & warstwy (domyślnie obie) \\
+\code{--pbf}, \code{--osm-json} & źródło dróg zamiast Overpass \\
+\code{--terrain contours|hillshade|both} & styl terenu \\
+\code{--interval}, \code{--major-every}, \code{--smoothing}, \code{--min-contour} & parametry poziomic \\
+\code{--exaggeration}, \code{--contrast}, \code{--max-shade} & parametry cieniowania \\
+\code{--workers N} & liczba procesów (domyślnie wszystkie rdzenie oprócz jednego) \\
+\code{--no-compression} & kafelki bez zlib \\
+\code{--out}, \code{--cache} & katalog wynikowy i~pamięci podręcznej \\
+\bottomrule
+\end{tabularx}
+\caption{Opcje \code{maps.py generate}}
+\end{table}
+
+Wynik: pliki \code{.bin} i~\file{map.json} z~obszarem, statystykami (kafelki, puste, unikalne, rozmiar)
+i~informacją o~źródłach. Pliki \code{.bin} kopiuje się do katalogu głównego karty SD (FAT32).
+
+\section{Skala i rozmiar}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}c r r r r@{}}
+\toprule
+Zoom & m/px (\ang{52.2}) & Ekran $296{\times}128$ & Kafelki (Warszawa) & Pliki (Warszawa) \\
+\midrule
+12 & \num{23,4} & $6,9{\times}3,0$~km & 36 & \SI{0,26}{MB} \\
+13 & \num{11,7} & $3,5{\times}1,5$~km & 121 & \SI{0,70}{MB} \\
+14 & \num{5,9} & $1,7{\times}0,75$~km & 462 & \SI{1,86}{MB} \\
+15 & \num{2,9} & $870{\times}375$~m & \num{1720} & \SI{4,6}{MB} \\
+\bottomrule
+\end{tabular}
+\caption{Skala map i~rozmiar plików dla obszaru \code{warsaw} (\ang{20.85}--\ang{21.28} E, \ang{52.09}--\ang{52.37} N)}
+\end{table}
+
+Każdy kolejny poziom ma ok.\ 4$\times$ więcej kafelków. Cała Polska to ok.\ \num{12500} kafelków na z12
+i~\num{200000} na z14; generowanie jest wtedy długie (pobranie ok.\ \SI{2}{GB} danych wysokościowych, wiele godzin
+renderowania), a~pliki z15 przekraczają kilkaset megabajtów. Rozsądny układ to cała Polska w~małych zoomach
+i~szczegóły (z14--z15) tylko dla regionu działania -- urządzenie samo wykrywa poziomy obecne na karcie. Ograniczenie
+formatu to \SI{4}{GB} na plik (przesunięcia \code{uint32}, zarazem limit FAT32).

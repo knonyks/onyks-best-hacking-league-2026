@@ -1,0 +1,129 @@
+\chapter{Opis projektu}\label{ch:wstep}
+
+\section{Cel i problem}
+
+Zadanie konkursowe BHL 2026 brzmiało: zaprojektować i zbudować działający prototyp urządzenia lub
+rozproszonego systemu sprzętowego, który wspiera przetrwanie, monitoring zagrożeń, komunikację lub
+zarządzanie zasobami w~warunkach odcięcia od zewnętrznej infrastruktury (\emph{off-grid}).
+
+W~sytuacji kryzysowej -- konflikt zbrojny, katastrofa naturalna, długotrwały blackout -- przestają działać
+sieć komórkowa, internet i~zasilanie z~sieci energetycznej. Sygnał GPS bywa celowo zagłuszany albo
+fałszowany, więc nawigacja w~telefonie nie działa lub pokazuje złą pozycję. Człowiek potrzebuje wtedy
+odpowiedzi na dwa pytania: \emph{gdzie jest najbliższy schron} i~\emph{jakie zagrożenia są po drodze}
+(pożar, gaz, zalanie, zawalony tunel).
+
+\section{Rozwiązanie w skrócie}
+
+ONYKS to rozproszony system dwóch rodzajów urządzeń, które komunikują się radiowo (LoRa \SI{433}{MHz})
+bez żadnej infrastruktury:
+
+\begin{description}
+  \item[Schrony (nadajniki, beacony)] -- stacjonarne ESP32 z~modułem LoRa SX1278 i~ekranem OLED.
+    Co ok.\ \SI{5}{s} każdy wysyła ramkę ze swoim identyfikatorem, pozycją i~listą zagrożeń w~okolicy
+    (typ zagrożenia i~jego przesunięcie w~metrach względem schronu). Konfiguracja przez konsolę szeregową,
+    zapis w~pamięci flash.
+  \item[Odbiornik użytkownika] -- przenośne urządzenie na akumulatorze Li-ion z~ekranem e-papierowym
+    \SI{2,9}{''} ($296{\times}128$ px), mapą offline na karcie SD, odbiornikiem GPS, barometrem BMP280
+    i~odbiornikiem LoRa. Rysuje na mapie schrony, zagrożenia, pozycję użytkownika i~kierunek do celu,
+    pokazuje ciśnienie, wysokość i~ostrzega przed burzą. Gdy GPS jest zagłuszony lub fałszowany, liczy
+    pozycję z~siły sygnału (RSSI) co najmniej trzech schronów.
+\end{description}
+
+Całość jest obsługiwana jednym enkoderem obrotowym i~dwoma przyciskami. Ekran e-papierowy pobiera prąd tylko
+przy zmianie obrazu, a~GPS pracuje w~trybie oszczędzania energii, więc odbiornik nadaje się do długiej pracy
+z~akumulatora.
+
+\section{Spełnienie wymagań konkursu}\label{sec:wymagania}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{4.6cm} X c@{}}
+\toprule
+Wymaganie & Jak je spełniamy & \\
+\midrule
+Działający prototyp urządzenia / systemu rozproszonego & dwa rodzaje urządzeń: przenośny odbiornik i~stacjonarne schrony (nadajniki), oba zbudowane i~działające & \checkmark \\
+Zadeklarowana platforma (Arduino, Raspberry Pi lub zamiennik) & ESP32 DevKit (ESP32-WROOM-32) -- zamiennik Arduino, programowany w~ESP-IDF / PlatformIO & \checkmark \\
+Co najmniej 2 różne czujniki & barometr BME280/BMP280 (ciśnienie, temperatura), odbiornik GPS (pozycja); dodatkowo pomiar siły sygnału radiowego (RSSI) & \checkmark \\
+Co najmniej 1 element wykonawczy lub moduł komunikacji bezprzewodowej & moduł LoRa SX1278 \SI{433}{MHz} w~każdym urządzeniu; wyświetlacze e-papier i~OLED, dioda LED & \checkmark \\
+Praca w~warunkach odcięcia od infrastruktury (off-grid) & bez sieci \SI{230}{V} (akumulator, ładowanie wajchą), bez internetu i~sieci komórkowej (radio LoRa, mapy offline na karcie SD) & \checkmark \\
+Dokumentacja techniczna & ten dokument: opis, części, mechanika, schematy, techniki wytwórcze, oprogramowanie & \checkmark \\
+Prezentacja multimedialna & PDF (LaTeX Beamer), katalog \file{presentation/} & \checkmark \\
+\bottomrule
+\end{tabularx}
+\caption{Wymagania konkursu BHL 2026 (kategoria Hardware) i~ich spełnienie}
+\end{table}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{4.6cm} X@{}}
+\toprule
+Kryterium oceny & Co oferuje ONYKS \\
+\midrule
+Pomysłowość i~innowacyjność & fuzja GPS i~trilateracji LoRa, automatyczne wykrywanie zagłuszania i~fałszowania GPS, ostrzeganie przed burzą z~trendu ciśnienia, oszczędzanie energii (e-papier, tryb Power Save GPS) \\
+Związek z~tematyką & pełna autonomia: akumulator i~wajcha zamiast \SI{230}{V}, radio zamiast internetu, mapy offline \\
+Praktyczne zastosowanie i~niezawodność & droga do schronu i~zagrożenia na mapie, trzy źródła pozycji z~automatycznym przełączaniem, ponawianie odczytu karty SD, diagnostyka każdego kroku startu \\
+Design i~intuicyjność & czytelny w~słońcu e-papier, menu kafelków, obsługa jednym pokrętłem i~dwoma przyciskami, ostrzeżenia tekstem na mapie \\
+Kompletność i~jakość wykonania & obudowy z~druku 3D, rysunki techniczne, schematy, gotowe biblioteki do rozbudowy \\
+\bottomrule
+\end{tabularx}
+\caption{Kryteria oceny i~odpowiadające im cechy projektu}
+\end{table}
+
+\section{Najważniejsze funkcje}
+
+\begin{itemize}
+  \item mapa offline (drogi i~ścieżki z~OpenStreetMap, poziomice z~modelu terenu Copernicus) w~kilku
+        poziomach przybliżenia, przesuwana i~skalowana enkoderem;
+  \item pozycja użytkownika jako strzałka w~kierunku ruchu, cel z~kompasem i~odległością;
+  \item schrony i~zagrożenia odebrane przez LoRa narysowane na mapie;
+  \item trzy źródła pozycji: GPS $\rightarrow$ trilateracja RSSI z~schronów $\rightarrow$ ostatnia pewna pozycja;
+  \item wykrywanie zagłuszania i~fałszowania GPS (niemożliwy skok pozycji, niezgodność z~schronami);
+  \item barometr: ciśnienie, wysokość, trend z~\SI{3}{h} i~ostrzeżenie \emph{UWAGA: BURZA};
+  \item ładowanie akumulatora wajchą (silnik DC jako prądnica) -- energia bez sieci \SI{230}{V};
+  \item orientacja ekranu pozioma i~pionowa (także obrócona o~\ang{180}), zapamiętywana w~flash;
+  \item gra Tetris (rozrywka w~schronie -- i~test szybkiego odświeżania e-papieru);
+  \item rozbudowana diagnostyka przez port szeregowy (każdy krok startu, testy karty SD i~linii GPS).
+\end{itemize}
+
+\section{Struktura repozytorium}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}l X@{}}
+\toprule
+Ścieżka & Zawartość \\
+\midrule
+\file{esp_remote_device/} & firmware odbiornika (ESP-IDF, PlatformIO): menu, mapa, GPS, LoRa RX, barometr, Tetris \\
+\file{esp_bunker_beacon/} & firmware schronu (nadajnika LoRa) z~konsolą konfiguracji i~ekranem OLED \\
+\file{esp_libraries/map/tiles} & biblioteka \code{onyks-map-tiles}: wczytywanie obrazu mapy z~plików \code{.bin} \\
+\file{esp_libraries/map/cursor} & biblioteka \code{onyks-map-cursor}: kursor, znaczniki, kompas, tekst \\
+\file{esp_libraries/display/epd_ssd1680} & biblioteka \code{onyks-epd-ssd1680}: sterownik e-papieru 2,9'' \\
+\file{esp_libraries/gps/gps_nmea} & biblioteka \code{onyks-gps-nmea}: parser NMEA, UART, komendy u-blox UBX \\
+\file{esp_libraries/lora/bunker_lora} & biblioteka \code{onyks-bunker-lora}: protokół, trilateracja, radio SX1278 \\
+\file{generate_nav_and_terrain/} & \file{maps.py} -- generator 1-bitowych map na kartę SD \\
+\file{tests/} & symulator ekranów \file{ui_sim}, prototyp mapy terenu \file{draw_surface_test.py} \\
+\file{prezentacja/} & skrypty generujące prezentację i~dokument konkursowy (\code{.pptx}, \code{.docx}) \\
+\file{docs/} & ta dokumentacja (\LaTeX) i~generator rysunków ekranów \file{figures/gen_screens.cpp} \\
+\file{README} & piny odbiornika, sterowanie, skrócony opis funkcji \\
+\bottomrule
+\end{tabularx}
+\caption{Główne katalogi repozytorium}
+\end{table}
+
+Wszystkie programy na ESP32 są pisane w~C++ na ESP-IDF~5.5 (PlatformIO, platforma \code{espressif32@6.12.0},
+płytka \code{esp32dev}). Biblioteki mają po dwa pliki opisu: \file{library.json} dla PlatformIO
+i~\file{CMakeLists.txt} dla czystego ESP-IDF. Część logiki (interfejs użytkownika, protokół, trilateracja,
+dekodowanie map, Tetris) nie zależy od ESP-IDF i~kompiluje się również na PC -- dzięki temu ekrany i~algorytmy
+można sprawdzać bez płytki (rozdz.~\ref{ch:narzedzia}).
+
+\section{Jak czytać tę dokumentację}
+
+Część~I odpowiada wymaganiom dokumentacji konkursowej i~jest przeznaczona dla osoby, która nie zna projektu:
+opis i~zasada działania (rozdz.~\ref{ch:wstep}--\ref{ch:architektura}), spis części (rozdz.~\ref{ch:czesci}),
+dokumentacja mechaniczna (rozdz.~\ref{ch:mechanika}), schemat elektroniczny (rozdz.~\ref{ch:schemat})
+i~techniki wytwórcze (rozdz.~\ref{ch:wytwarzanie}).
+
+Część~II to szczegółowy opis oprogramowania: firmware odbiornika (rozdz.~\ref{ch:odbiornik}) i~schronu
+(rozdz.~\ref{ch:nadajnik}), wspólne biblioteki z~ich API (rozdz.~\ref{ch:biblioteki}), generator map
+(rozdz.~\ref{ch:mapy}), budowanie i~diagnostyka (rozdz.~\ref{ch:narzedzia}) oraz ograniczenia
+(rozdz.~\ref{ch:ograniczenia}). Pełna lista ustawień kompilacji jest w~dodatku~\ref{app:konfiguracja}.

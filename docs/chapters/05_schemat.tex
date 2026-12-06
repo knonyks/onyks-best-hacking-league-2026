@@ -1,0 +1,151 @@
+\chapter{Schemat elektroniczny}\label{ch:schemat}
+
+Schematy pokazują wszystkie czujniki, elementy wykonawcze i~moduły oraz ich połączenia z~mikrokontrolerem.
+Zastosowano \emph{etykiety sieci}: przewód kończy się prostokątem z~nazwą sygnału (np.\ \code{HSPI_SCK}),
+a~wszystkie końcówki z~tą samą etykietą są ze sobą połączone. Etykiety zasilania (\code{+5V}, \code{+3V3},
+\code{GND}) są pomarańczowe. Wyprowadzenia płytki ESP32 DevKit narysowano w~ich fizycznej kolejności
+(od anteny do złącza USB), co ułatwia lutowanie. Schematy są generowane z~przypisania pinów w~kodzie
+(\file{docs/figures/schematic_gen.py}), więc zgadzają się z~firmware.
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{3.2cm} L{3.4cm} X@{}}
+\toprule
+Rodzaj & Element & Rola \\
+\midrule
+Czujniki & GPS NEO-6M/8M & pozycja, prędkość, kierunek ruchu \\
+ & barometr BMP280 & ciśnienie, temperatura (wysokość, trend pogody) \\
+ & odbiornik LoRa SX1278 & ramki schronów i~siła sygnału RSSI (odległość) \\
+Elementy wejściowe & enkoder obrotowy, 2 przyciski & sterowanie \\
+Elementy wykonawcze & e-papier 2,9'' & wyświetlanie mapy i~menu \\
+ & nadajnik LoRa SX1278 (schron) & nadawanie ramek \\
+ & OLED 1,3'', dioda LED (schron) & stan schronu, sygnalizacja nadawania \\
+Pamięć & czytnik microSD & mapy offline \\
+Zasilanie & Li-ion, TP4056, step-up \SI{5}{V} & praca bez sieci energetycznej \\
+\bottomrule
+\end{tabularx}
+\caption{Elementy na schematach}
+\end{table}
+
+\begin{landscape}
+\begin{figure}[p]
+\centering
+\resizebox{!}{0.86\textwidth}{\input{figures/schemat_odbiornik.tex}}
+\caption{Schemat elektroniczny odbiornika (ESP32 DevKit, e-papier, karta SD, LoRa, GPS, barometr, enkoder,
+przyciski, zasilanie z~akumulatora ładowanego z~USB lub wajchą)}
+\label{fig:schemat-odbiornik}
+\end{figure}
+\end{landscape}
+
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{\input{figures/schemat_bunkier.tex}}
+\caption{Schemat elektroniczny schronu (ESP32 DevKit, LoRa, OLED, dioda LED, zasilanie USB)}
+\label{fig:schemat-bunkier}
+\end{figure}
+
+\section{Tabela połączeń odbiornika}\label{sec:piny-odbiornik}
+
+Jedynym miejscem definicji pinów w~kodzie jest \file{esp_remote_device/include/pins.h}; tabela poniżej
+odpowiada temu plikowi (i~tabeli w~\file{README}).
+
+\begin{longtable}{@{}L{2.2cm} L{3.4cm} L{4.6cm} L{4.6cm}@{}}
+\toprule
+GPIO & Urządzenie & Sygnał & Magistrala / uwagi \\
+\midrule\endhead
+13 & e-papier i~karta SD & MOSI & HSPI (\code{SPI2_HOST}) \\
+12 & e-papier i~karta SD & MISO (tylko karta) & HSPI; pin \emph{strapping} \\
+14 & e-papier i~karta SD & SCK & HSPI \\
+4  & e-papier & CS & \\
+33 & e-papier & DC (dane / komenda) & \\
+32 & e-papier & RST & \\
+34 & e-papier & BUSY & tylko wejście \\
+15 & karta SD & CS & pin \emph{strapping} (bez znaczenia jako CS) \\
+23 / 19 / 18 & LoRa SX1278 & MOSI / MISO / SCK & VSPI (\code{SPI3_HOST}) \\
+5  & LoRa SX1278 & NSS (CS) & \\
+36 (VP) & LoRa SX1278 & DIO0 (pakiet odebrany) & tylko wejście \\
+-- & LoRa SX1278 & RST niepodłączony & podciąganie w~SX1278 \\
+21 / 22 & barometr BMP280 & SDA / SCL & I\textsuperscript{2}C \\
+35 & GPS & ESP RX $\leftarrow$ TX modułu & UART2, tylko wejście \\
+2  & GPS & ESP TX $\rightarrow$ RX modułu & UART2; komendy UBX; \emph{strapping} \\
+27 / 26 / 25 & enkoder & A (CLK) / B (DT) / SW & przerwania (A, B) \\
+16 & przycisk 1 & do GND -- WSTECZ & podciąganie wewnętrzne \\
+17 & przycisk 2 & do GND -- AKCJA & podciąganie wewnętrzne \\
+\bottomrule
+\caption{Piny odbiornika (\file{esp_remote_device/include/pins.h})}
+\end{longtable}
+
+\subsection{Uwagi projektowe}
+
+\begin{description}
+  \item[Dwie magistrale SPI.] E-papier i~karta SD dzielą HSPI (osobne linie CS); LoRa ma własną VSPI.
+    Odbiór radiowy nie czeka więc na odświeżanie ekranu ani na odczyt mapy.
+  \item[GPS na UART2, nie UART0.] GPIO1/GPIO3 (UART0) to konsola USB i~wgrywanie firmware.
+    Podłączony tam GPS przestawiał konsolę na \num{9600} bodów (log zamieniał się w~śmieci) i~trzeba go było
+    odłączać przy wgrywaniu. ESP32 wyprowadza UART2 przez macierz GPIO na dowolne wolne piny.
+  \item[Piny tylko-wejściowe.] GPIO34--39 nie mają wyjść ani rezystorów podciągających; użyto ich do sygnałów
+    wejściowych: BUSY (34), RX GPS (35), DIO0 (36).
+  \item[Piny strapping.] GPIO12 (MISO karty) musi być w~stanie niskim przy włączeniu, inaczej ESP32 ustawi
+    napięcie pamięci flash na \SI{1,8}{V} i~nie wystartuje. Jeśli płytka nie startuje z~kartą, pomaga jednorazowe
+    \code{espefuse.py --port COMx set_flash_voltage 3.3V} (nieodwracalne). GPIO2 (TX do GPS) musi być niski
+    przy starcie wgrywania; w~razie błędu \emph{Wrong boot mode} odłącza się ten przewód na czas wgrywania
+    (bez niego GPS działa, tylko bez oszczędzania energii: \code{PIN_GPS_TX -1}).
+  \item[Wejścia.] Przyciski i~enkoder zwierają pin do GND; podciąganie jest wewnętrzne. GPIO16/17 są wolne
+    na module WROOM (na WROVER zajmuje je PSRAM).
+  \item[RST LoRa niepodłączony.] Nie został żaden wolny pin wyjściowy; SX1278 ma własne podciąganie linii
+    RESET, a~RadioLib działa bez sprzętowego resetu (\code{RADIOLIB_NC}).
+\end{description}
+
+\section{Tabela połączeń schronu}
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}l l l@{}}
+\toprule
+GPIO & Urządzenie & Sygnał \\
+\midrule
+23 / 19 / 18 & LoRa SX1278 & MOSI / MISO / SCK (VSPI) \\
+5 & LoRa SX1278 & NSS \\
+36 & LoRa SX1278 & DIO0 -- koniec nadawania (\emph{wymagane}) \\
+-- & LoRa SX1278 & RST niepodłączony \\
+21 / 22 & OLED SH1106 & SDA / SCL (I\textsuperscript{2}C, 0x3C) \\
+2 & dioda LED płytki & świeci w~czasie nadawania (\code{PIN_LED -1} = brak) \\
+USB & zasilanie \SI{5}{V} & oraz konsola konfiguracji \\
+\bottomrule
+\end{tabular}
+\caption{Piny schronu (\file{esp_bunker_beacon/include/pins.h})}
+\end{table}
+
+Połączenie LoRa jest identyczne jak w~odbiorniku, więc płytki są wymienne sprzętowo. Antena musi być
+podłączona przed nadawaniem -- bez niej można uszkodzić stopień mocy SX1278. Bez wyświetlacza OLED schron
+działa normalnie (w~logu \code{no OLED}).
+
+\section{Zasilanie}\label{sec:zasilanie}
+
+Odbiornik: ogniwo Li-ion $\rightarrow$ moduł ładowania $\rightarrow$ przetwornica step-up \SI{5}{V}
+$\rightarrow$ wejście \SI{5}{V} płytki ESP32 i~czytnik kart. Czytnik microSD ze stabilizatorem i~buforem
+74LVC125 wymaga \SI{5}{V}; przy niższym napięciu karta działała niestabilnie (zawieszała się zwłaszcza w~czasie
+odświeżania e-papieru, które pobiera impuls prądu przez ok.\ \SI{3}{s}).
+
+\begin{table}[H]
+\centering\small
+\begin{tabular}{@{}l r l@{}}
+\toprule
+Element & Pobór (orientacyjnie) & Uwagi \\
+\midrule
+ESP32 (bez Wi-Fi, \SI{160}{MHz}) & \SIrange{50}{100}{mA} & pętla główna co \SI{20}{ms} \\
+GPS NEO-6M/8M & \SIrange{25}{45}{mA} & w~trybie Power Save po fixie ok.\ 3--4$\times$ mniej \\
+E-papier & tylko w~czasie odświeżania & \SI{2,9}{s} pełne, \SI{0,7}{s} częściowe; potem uśpienie \\
+SX1278 (odbiór) & ok.\ \SI{12}{mA} & ciągły nasłuch \\
+BMP280 & $<\SI{1}{mA}$ & pomiar co \SI{0,5}{s}, odczyt co \SI{2}{s} \\
+\bottomrule
+\end{tabular}
+\caption{Bilans poboru prądu odbiornika (wartości katalogowe, nie pomiary)}
+\end{table}
+
+Odbiornik ma \textbf{wajchę do ładowania}: silnik DC \SI{6}{V} z~przekładnią 1:48 obracany korbką pracuje jako
+prądnica. Silnik szczotkowy daje napięcie stałe (bez mostka prostowniczego); dioda Schottky'ego przepuszcza prąd
+tylko do ładowarki i~nie pozwala, by akumulator napędzał silnik, gdy nikt nie kręci. Prądnica jest podłączona do
+wejścia TP4056 równolegle z~USB, więc akumulator można ładować z~ładowarki, powerbanku albo ręcznie. Kręcenie daje
+realnie \SIrange{0,3}{1}{W}, więc wydłuża pracę odbiornika, a~nie zastępuje ładowania z~USB
+(rozdz.~\ref{ch:ograniczenia}). Schrony w~prototypie są zasilane z~USB \SI{5}{V}.

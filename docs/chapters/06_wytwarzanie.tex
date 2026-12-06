@@ -1,0 +1,58 @@
+\chapter{Techniki wytwórcze}\label{ch:wytwarzanie}
+
+\section{Kolejność budowy prototypu}
+
+\begin{enumerate}
+  \item \textbf{Uruchamianie modułów osobno na płytce stykowej.} Każdy moduł (e-papier, karta SD, GPS, LoRa,
+        enkoder, barometr) był najpierw podłączany sam do ESP32 przewodami połączeniowymi, z~osobnym
+        programem testowym. Firmware loguje przez port szeregowy każdy krok startu (\code{[n/5] ... OK / FAILED}),
+        a~dla karty SD i~GPS ma dodatkowe testy elektryczne (surowe odpowiedzi karty, test sygnału na linii RX GPS)
+        -- dzięki temu błędy okablowania i~zasilania dało się odróżnić od błędów programu.
+  \item \textbf{Ustalenie przydziału pinów.} Na podstawie testów przyjęto ostateczny przydział pinów
+        (rozdz.~\ref{ch:schemat}): dwie osobne magistrale SPI, GPS na UART2 zamiast UART0 (konsola), sygnały
+        wejściowe na pinach tylko-wejściowych GPIO34--36. Przydział zapisano w~jednym pliku \file{pins.h}.
+  \item \textbf{Montaż na płytce uniwersalnej.} Po sprawdzeniu połączeń moduły przylutowano do płytki
+        uniwersalnej (lutowanie THT) i~połączono przewodami. Moduły siedzą w~gniazdach goldpin, więc każdy można
+        wymienić bez rozlutowywania.
+  \item \textbf{Obudowa.} Obudowę odbiornika zaprojektowano w~CAD z~otworami na ekran, enkoder, przyciski,
+        antenę i~złącza (rozdz.~\ref{ch:mechanika}) i~wydrukowano w~technologii FDM.
+  \item \textbf{Zasilanie.} Odbiornik zasilono z~akumulatora Li-ion przez moduł ładowania i~przetwornicę
+        step-up \SI{5}{V}. Czytnik kart SD wymaga \SI{5}{V} -- przy zasilaniu z~\SI{3,3}{V} karta zawieszała się
+        w~czasie odświeżania e-papieru (spadek napięcia), co wyszło w~testach.
+        Do ładowania bez sieci dodano wajchę: silnik DC \SI{6}{V} z~przekładnią 1:48 pracuje jako prądnica
+        i~przez diodę Schottky'ego zasila wejście modułu TP4056.
+  \item \textbf{Schrony.} Moduł LoRa i~OLED połączono z~ESP32 tak samo jak w~odbiorniku (płytki są wymienne);
+        schrony zasilane są z~USB i~konfigurowane z~konsoli.
+\end{enumerate}
+
+\section{Łączenie elementów}
+
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}L{4.2cm} X@{}}
+\toprule
+Połączenie & Sposób \\
+\midrule
+moduły $\leftrightarrow$ płytka uniwersalna & gniazda goldpin, lutowanie THT \\
+moduły $\leftrightarrow$ ESP32 & przewody lutowane / goldpin; magistrale SPI (e-papier + SD, LoRa), UART (GPS), I\textsuperscript{2}C (barometr, OLED), GPIO (enkoder, przyciski) \\
+zasilanie & akumulator $\rightarrow$ TP4056 $\rightarrow$ step-up \SI{5}{V} $\rightarrow$ VIN ESP32 i~czytnik SD; \SI{3,3}{V} ze stabilizatora płytki ESP32 dla pozostałych modułów \\
+anteny & antena \SI{433}{MHz} przykręcana / lutowana do modułu LoRa; antena ceramiczna GPS na module \\
+elektronika $\leftrightarrow$ obudowa & ścianki obudowy skręcone śrubami w~narożnikach \\
+\bottomrule
+\end{tabularx}
+\caption{Sposoby łączenia elementów}
+\end{table}
+
+Obudowy wydrukowano z~PLA; według plików z~\file{modele_3d/} wydruk korpusu odbiornika (z~wajchą) trwa ok.\
+\SI{1}{h} \SI{16}{min}, a~tylnej ścianki ok.\ \SI{59}{min}.
+
+\section{Technologie oprogramowania}
+
+\begin{itemize}
+  \item firmware w~C++ na ESP-IDF (PlatformIO) -- dwa programy (odbiornik, schron) i~pięć wspólnych bibliotek;
+  \item wspólna biblioteka protokołu dla nadajnika i~odbiornika -- ten sam format ramki po obu stronach;
+  \item mapy generowane skryptem Python z~otwartych danych (OpenStreetMap, Copernicus) i~zapisywane na kartę SD
+        jako 1-bitowe kafelki w~jednym pliku na warstwę i~poziom zoomu;
+  \item logika interfejsu, protokół i~trilateracja bez zależności od sprzętu -- testowane na komputerze
+        w~symulatorze, zanim trafiły na płytkę.
+\end{itemize}
