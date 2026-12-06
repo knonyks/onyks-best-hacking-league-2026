@@ -5,7 +5,8 @@
 | `map/tiles` | `onyks-map-tiles` | loads the map image (terrain and/or roads from `maps.py`) for a latitude/longitude |
 | `map/cursor` | `onyks-map-cursor` | draws the position cursor, markers, compass arrow and text on that image |
 | `display/epd_ssd1680` | `onyks-epd-ssd1680` | driver for the 2.9" 296×128 E-Paper (SSD1680) |
-| `gps/gps_nmea` | `onyks-gps-nmea` | GPS (NEO-8M) NMEA parser + UART reader |
+| `gps/gps_nmea` | `onyks-gps-nmea` | GPS (NEO-8M) NMEA parser + UART reader, u-blox power saving |
+| `lora/bunker_lora` | `onyks-bunker-lora` | Bunkier LoRa: beacon frame protocol, RSSI trilateration (`bunker_proto`, PC-testable) and SX1278 radio via RadioLib 8 (`bunker_radio`) |
 
 Each library has `library.json` (PlatformIO) and `CMakeLists.txt` (plain ESP-IDF component).
 The libraries take pins as parameters – the pins live in your project, not here.
@@ -40,6 +41,9 @@ lib_extra_dirs =
     ../esp_libraries/map
     ../esp_libraries/display
     ../esp_libraries/gps
+    ../esp_libraries/lora
+lib_deps =
+    jgromes/RadioLib@^8.0.0      ; only for lora/bunker_lora
 ```
 
 **CMakeLists.txt** (project root – standard for PlatformIO + ESP-IDF)

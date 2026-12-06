@@ -17,6 +17,9 @@
 #define PIN_VSPI_MISO 19
 #define PIN_VSPI_SCK 18
 #define PIN_LORA_CS 5    // strapping pin - fine as CS
+#define PIN_LORA_DIO0 36 // VP, input-only - fine for DIO0 ("packet received")
+#define PIN_LORA_RST -1  // not connected (no free output pin; the SX1278 has a pull-up on RESET)
+#define LORA_SPI_HOST SPI3_HOST
 
 // ---------------------------------------------------------------- I2C: accelerometer & gyro
 #define PIN_I2C_SDA 21

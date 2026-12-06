@@ -24,6 +24,7 @@
 #pragma once
 #include <stdint.h>
 
+#include "bunker_proto.h"
 #include "map_cursor.h"
 #include "map_tiles.h"
 #include "tetris.h"
@@ -64,6 +65,9 @@ struct Config {
   bool gpsOnAtStart = false;             // GPS tile already ON after start-up (e.g. simulated GPS)
   int gpsRedrawPx = 12;                  // redraw the map when our position moved this many pixels
   uint8_t cursorSize = 11;               // size of our position arrow (px)
+  // LoRa bunkers (beacons): drawn on the map with their incidents; their trilateration is our
+  // position when the GPS has no fix. nullptr = no LoRa.
+  const bunker::Tracker* lora = nullptr;
   // Called when the map cannot be read (SD error); true = storage is back, load the map again.
   bool (*recoverStorage)(void* ctx) = nullptr;
   void* recoverCtx = nullptr;
@@ -83,6 +87,8 @@ class App {
   void onKey(Key k, uint32_t nowMs);
   void tick(uint32_t nowMs);
   void setGps(const GpsState& gps, uint32_t nowMs);
+  // After LoRa packets: the trilateration result (valid or not) and the time of cfg.lora (us).
+  void setLora(const bunker::Position& pos, int64_t nowUs);
 
   // GPS switch from the menu tile - the caller starts/stops the GPS UART accordingly.
   bool gpsEnabled() const { return gpsOn_; }
@@ -106,6 +112,9 @@ class App {
   void myPosition(double& lat, double& lon) const;
   void centreOnMe();
   void pan(int dx, int dy);
+  bool tracking() const { return gpsOn_ || loraPos_.valid; }   // some source of our position
+  void drawLora();
+  int loraIncidents() const;
   void newGame(uint32_t nowMs);
   void zoomStep(int dir);
   static const char* encModeName(EncMode m);
@@ -148,6 +157,12 @@ class App {
   bool gpsOn_ = false;
   GpsState gps_;
   double lastLat_ = 0, lastLon_ = 0;     // last known position (home until the first fix)
+
+  // LoRa
+  bunker::Position loraPos_;
+  int64_t loraNowUs_ = 0;
+  int drawnLoraBeacons_ = -1, drawnLoraIncidents_ = -1;
+  bool drawnLoraValid_ = false;
 
   // map view
   double viewLat_ = 0, viewLon_ = 0;

@@ -1,0 +1,12 @@
+{
+  "name": "onyks-bunker-lora",
+  "version": "1.0.0",
+  "description": "Bunkier LoRa: beacon frame protocol, RSSI trilateration and SX1278 radio (RadioLib) for ESP-IDF.",
+  "license": "MIT",
+  "frameworks": "espidf",
+  "platforms": "espressif32",
+  "dependencies": {
+    "jgromes/RadioLib": "^8.0.0"
+  },
+  "build": { "srcDir": "src", "includeDir": "src" }
+}

@@ -40,6 +40,8 @@
 #include "sdmmc_cmd.h"
 
 #include "app.h"
+#include "bunker_proto.h"
+#include "bunker_radio.h"
 #include "epd_ssd1680.h"
 #include "gps_nmea.h"
 #include "map_cursor.h"
@@ -87,6 +89,11 @@
 #define SIM_GPS_HEADING 315.0    // north-west
 #define SIM_GPS_TURN_DEG 0.0     // e.g. 10 = walks in a big circle
 
+// LoRa bunkers (RX only; the beacons are other devices using the same library): shown on the map,
+// position from them when GPS has none
+#define USE_LORA 1
+#define LORA_RSSI_AT_1M (-40.0)  // propagation model - CALIBRATE (RSSI at 1 m [dBm])
+#define LORA_PATH_LOSS_N (2.7)   // path loss exponent (2 = open space, 3-4 = buildings / underground)
 #define MAX_PARTIALS 8           // full refresh after this many fast ones (removes ghosting)
 #define USE_PARTIAL_REFRESH 1    // 0 = every change with a full refresh (if partial looks wrong on the panel)
 #define ENC_STEPS_PER_DETENT 4   // 2 if one click of the encoder moves two positions
@@ -98,6 +105,9 @@
 static const char* TAG = "main";
 
 static bhlmap::MapImage mapImage(epd::WIDTH, epd::HEIGHT);
+static bunker::Radio lora;
+static bunker::Tracker loraTracker;
+static bool loraOk = false;
 static bhlmap::MapCursor cursor(mapImage);
 static epd::Ssd1680 display;
 
@@ -506,6 +516,17 @@ static void appTask(void*) {
   in.reverse = ENC_REVERSE;
   esp_err_t err = input::begin(in);
   if (err != ESP_OK) ESP_LOGE(TAG, "input (encoder/buttons) FAILED: %s", esp_err_to_name(err));
+#if USE_LORA
+  {
+    bunker::RadioPins lp = {PIN_VSPI_SCK, PIN_VSPI_MISO, PIN_VSPI_MOSI, PIN_LORA_CS,
+                            PIN_LORA_DIO0, PIN_LORA_RST, LORA_SPI_HOST};
+    loraOk = lora.begin(lp) == 0;
+    if (loraOk) loraOk = lora.startReceive() == 0;
+    loraTracker.model.rssiAt1m = LORA_RSSI_AT_1M;
+    loraTracker.model.pathLossN = LORA_PATH_LOSS_N;
+    ESP_LOGI(TAG, "LoRa receiver: %s", loraOk ? "listening" : "FAILED - bunkers not shown");
+  }
+#endif
   logMemory("after init");
 
   ui::Config cfg;
@@ -518,6 +539,7 @@ static void appTask(void*) {
   cfg.terrainLayers = TERRAIN_LAYERS;
   cfg.sdOk = sdOk;
   cfg.maxPartials = MAX_PARTIALS;
+  cfg.lora = loraOk ? &loraTracker : nullptr;
 #if SIM_GPS
   cfg.gpsOnAtStart = true;   // simulated position runs from the start
   cfg.gpsRedrawPx = 1;       // redraw on every simulated step (every SIM_GPS_PERIOD_MS)
@@ -621,6 +643,38 @@ static void appTask(void*) {
       saveOrientation(orient);
       ESP_LOGI(TAG, "display orientation: %s (saved)", orientName(orient));
     }
+
+#if USE_LORA
+    // LoRa: packets from the bunkers -> tracker -> trilateration -> app (map)
+    if (loraOk) {
+      static bunker::Packet pkt;
+      static int64_t lastLoraUpdate = 0;
+      bool got = false;
+      int16_t rxErr = 0;
+      while (lora.poll(pkt, &rxErr)) {
+        int64_t nowUs = esp_timer_get_time();
+        bunker::ParseResult res;
+        const bunker::Beacon* b = loraTracker.addPacket(pkt.data, pkt.len, pkt.rssi, nowUs, &res);
+        if (b)
+          ESP_LOGI(TAG, "LoRa: bunker %u (%.6f %.6f) RSSI %.1f dBm SNR %.1f -> ~%.0f m, %u incident(s), %u lost",
+                   b->id, b->lat(), b->lon(), pkt.rssi, pkt.snr, loraTracker.distance(*b), b->nInc,
+                   (unsigned)b->lost);
+        else
+          ESP_LOGW(TAG, "LoRa: packet rejected (%s), %u B, RSSI %.1f", bunker::parseResultText(res),
+                   (unsigned)pkt.len, pkt.rssi);
+        got = true;
+      }
+      if (rxErr) ESP_LOGW(TAG, "LoRa: damaged packet (%d)", rxErr);
+      int64_t nowUs = esp_timer_get_time();
+      if (got || nowUs - lastLoraUpdate > 5000000LL) {   // also every 5 s: bunkers time out
+        bunker::Position p;
+        loraTracker.position(nowUs, p);
+        if (got && p.valid) ESP_LOGI(TAG, "LoRa position: %.7f %.7f (%d bunkers)", p.lat, p.lon, p.beacons);
+        app.setLora(p, nowUs);
+        lastLoraUpdate = nowUs;
+      }
+    }
+#endif
 
     // 3) timers (Tetris gravity, map redraw after the encoder stops) and the screen
     app.tick(nowMs());

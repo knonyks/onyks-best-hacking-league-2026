@@ -9,6 +9,8 @@
 #include <string>
 
 #include "app.h"
+#include "bunker_proto.h"
+#include <math.h>
 
 static bhlmap::MapImage image(296, 128);
 static bhlmap::MapCursor gfx(image);
@@ -68,6 +70,23 @@ int main(int argc, char** argv) {
     return ok;
   };
 
+  // LoRa: 3 bunkers with incidents, RSSI as if we stood at 52.2180 21.0130
+  static bunker::Tracker lora;
+  {
+    struct B { uint8_t id; double la, lo; } bs[] = {{1, 52.2190, 21.0110}, {2, 52.2165, 21.0150}, {3, 52.2200, 21.0160}};
+    bunker::Incident inc[] = {{bunker::INC_TUNNEL_COLLAPSE, 120, -35}, {bunker::INC_FIRE, -40, 210}};
+    uint8_t buf[bunker::MAX_PAYLOAD];
+    for (int rep = 0; rep < 4; rep++)
+      for (auto& b : bs) {
+        size_t n = bunker::buildFrame(buf, b.id, (uint8_t)rep, (int32_t)llround(b.la * 1e7), (int32_t)llround(b.lo * 1e7),
+                                      inc, b.id == 1 ? 2 : 0);
+        double x, y;
+        bunker::latLonToXY(52.2180, 21.0130, b.la, b.lo, x, y);
+        float rssi = (float)(lora.model.rssiAt1m - 10 * lora.model.pathLossN * log10(sqrt(x * x + y * y)));
+        lora.addPacket(buf, n, rssi, 1000000LL * rep);
+      }
+  }
+  cfg.lora = &lora;
   ui::App app(image, gfx, cfg);
   app.begin(now, 42);
   step(app, "menu");
@@ -161,5 +180,22 @@ int main(int argc, char** argv) {
   for (int i = 0; i < 2; i++) key(app, ui::Key::Right, "portrait_sel2");
   key(app, ui::Key::Press, "landscape_180");
   printf("orientation = %u\n", app.orientation());
+  // LoRa only (GPS off): position from the 3 bunkers, then only 2 bunkers (distance circles)
+  {
+    bunker::Position p;
+    lora.position(4000000, p);
+    printf("lora position valid=%d %.6f %.6f\n", p.valid, p.lat, p.lon);
+    app.setLora(p, 4000000);
+    for (int i = 0; i < 5 && app.screen() != ui::Screen::Menu; i++) key(app, ui::Key::Back, "to_menu");
+    // the menu is still on the EKRAN tile (index 4) from "landscape_180": two more clicks = landscape
+    key(app, ui::Key::Press, "orient_portrait180");
+    key(app, ui::Key::Press, "orient_landscape");
+    key(app, ui::Key::Right, "menu_nav_sel3");   // index 4 -> 0
+    key(app, ui::Key::Press, "lora_nav");
+    bunker::Position none;
+    app.setLora(none, 4000000);
+    key(app, ui::Key::Back, "x");
+    key(app, ui::Key::Press, "lora_nav_no_position");
+  }
   return 0;
 }

@@ -56,10 +56,13 @@ void App::request(Refresh r) {
 }
 
 void App::myPosition(double& lat, double& lon) const {
-  if (gpsOn_ && gps_.fix) {
+  if (gpsOn_ && gps_.fix) {   // 1) GPS
     lat = gps_.lat;
     lon = gps_.lon;
-  } else {
+  } else if (loraPos_.valid) {   // 2) LoRa bunkers (trilateration)
+    lat = loraPos_.lat;
+    lon = loraPos_.lon;
+  } else {   // 3) last known / start position
     lat = lastLat_;
     lon = lastLon_;
   }
@@ -107,7 +110,7 @@ void App::open(Screen s) {
   overlay_ = false;
   if (isMap()) {
     centreOnMe();
-    follow_ = gpsOn_;   // with GPS the map follows us until it is moved by hand
+    follow_ = tracking();   // with GPS / LoRa the map follows us until it is moved by hand
   }
   if (s == Screen::Tetris && (!gameStarted_ || game_.over())) newGame(0);
   request(Refresh::Full);   // new screen: full refresh, no ghosting from the previous one
@@ -118,7 +121,7 @@ int App::items(Item* out) const {
   int n = 0;
   if (isMap()) {
     out[n++] = Item::Resume;
-    if (gpsOn_) out[n++] = Item::MyPosition;
+    if (tracking()) out[n++] = Item::MyPosition;
     out[n++] = Item::EncoderMode;
     out[n++] = Item::Exit;
   } else if (screen_ == Screen::Tetris) {
@@ -228,7 +231,7 @@ void App::onKey(Key k, uint32_t nowMs) {
         panAt_ = nowMs ? nowMs : 1;   // redraw once the encoder stops (see tick)
       } else if (k == Key::Press || k == Key::Hold) {
         openOptions();
-      } else if (k == Key::Action && gpsOn_) {
+      } else if (k == Key::Action && tracking()) {
         centreOnMe();
         follow_ = true;
         panAt_ = 0;
@@ -296,6 +299,71 @@ void App::setGps(const GpsState& gps, uint32_t nowMs) {
     if (movedPx >= cfg_.gpsRedrawPx) redraw = true;
   }
   if (redraw) request(Refresh::Partial);
+}
+
+int App::loraIncidents() const {
+  if (!cfg_.lora) return 0;
+  int n = 0;
+  const bunker::Beacon* b = cfg_.lora->beacons();
+  for (int i = 0; i < bunker::Tracker::capacity(); i++)
+    if (b[i].used && loraNowUs_ - b[i].lastSeenUs <= bunker::BEACON_TIMEOUT_US) n += b[i].nInc;
+  return n;
+}
+
+void App::setLora(const bunker::Position& pos, int64_t nowUs) {
+  bunker::Position old = loraPos_;
+  loraPos_ = pos;
+  loraNowUs_ = nowUs;
+  if (pos.valid && !(gpsOn_ && gps_.fix)) {   // LoRa is our position source now
+    lastLat_ = pos.lat;
+    lastLon_ = pos.lon;
+  }
+  if (!isMap() || !cfg_.mapOk || panAt_ || overlay_) return;
+  int beacons = cfg_.lora ? cfg_.lora->activeCount(nowUs) : 0;
+  bool redraw = beacons != drawnLoraBeacons_ || loraIncidents() != drawnLoraIncidents_ || pos.valid != drawnLoraValid_;
+  if (pos.valid && old.valid && !(gpsOn_ && gps_.fix)) {   // our LoRa position moved enough
+    double mpp = bhlmap::geo::metersPerPixel(pos.lat, img_.zoom());
+    if (bhlmap::geo::distance(pos.lat, pos.lon, drawnMeLat_, drawnMeLon_) / mpp >= cfg_.gpsRedrawPx) redraw = true;
+  }
+  if (redraw) request(Refresh::Partial);
+}
+
+// Bunkers (square + number), their incidents (cross + name) and - with fewer than 3 bunkers,
+// when there is no position yet - a circle at the estimated distance around each bunker.
+void App::drawLora() {
+  if (!cfg_.lora) return;
+  const bunker::Beacon* all = cfg_.lora->beacons();
+  int active = cfg_.lora->activeCount(loraNowUs_);
+  gfx_.setEdgeIndicator(false);   // no edge arrows for these (would clutter the screen edges)
+  double mpp = bhlmap::geo::metersPerPixel(viewLat_, img_.zoom());
+  for (int i = 0; i < bunker::Tracker::capacity(); i++) {
+    const bunker::Beacon& b = all[i];
+    if (!b.used || loraNowUs_ - b.lastSeenUs > bunker::BEACON_TIMEOUT_US) continue;
+    char label[16];
+    int16_t x, y;
+    for (int k = 0; k < b.nInc; k++) {   // incidents
+      double la, lo;
+      b.incidentLatLon(k, la, lo);
+      if (gfx_.drawMarker(la, lo, bhlmap::MarkerStyle::Cross) && img_.toScreen(la, lo, x, y))
+        gfx_.text(x + 8, y - 3, bunker::incidentShort(b.inc[k].type));
+    }
+    if (active < 3 && !loraPos_.valid && b.active(loraNowUs_)) {   // distance circle
+      double r = cfg_.lora->distance(b) / mpp;
+      if (r > 3 && r < 600) {   // the bunker itself may be off-screen
+        double fx, fy;
+        img_.toScreenF(b.lat(), b.lon(), fx, fy);
+        gfx_.circle((int16_t)fx, (int16_t)fy, (int16_t)r, true);
+      }
+    }
+    if (gfx_.drawMarker(b.lat(), b.lon(), bhlmap::MarkerStyle::Square) && img_.toScreen(b.lat(), b.lon(), x, y)) {
+      snprintf(label, sizeof(label), "B%u", b.id);
+      gfx_.text(x + 9, y - 3, label);
+    }
+  }
+  gfx_.setEdgeIndicator(true);
+  drawnLoraBeacons_ = active;
+  drawnLoraIncidents_ = loraIncidents();
+  drawnLoraValid_ = loraPos_.valid;
 }
 
 // ---------------------------------------------------------------- drawing
@@ -488,6 +556,8 @@ void App::drawMap() {
     gfx_.text(img_.width() - 18 - bhlmap::MapCursor::textWidth("CEL") / 2, cy + 18, "CEL");   // not our arrow
   }
 
+  drawLora();
+
   // our position: arrow when the GPS knows the direction of travel, otherwise a dot
   bool fix = gpsOn_ && gps_.fix;
   float heading = fix && gps_.headingDeg >= 0 ? gps_.headingDeg : -1.0f;
@@ -506,6 +576,12 @@ void App::drawMap() {
   snprintf(line, sizeof(line), "ENK: %s Z%u", encModeName(encMode_), img_.zoom());
   gfx_.text(3, 25, line);
   gfx_.text(3, 36, "KLIK: OPCJE");
+  if (cfg_.lora) {
+    int n = cfg_.lora->activeCount(loraNowUs_);
+    if (loraPos_.valid && !fix) snprintf(line, sizeof(line), "LORA: POZYCJA (%d)", n);
+    else snprintf(line, sizeof(line), "LORA: %d BUNKR%s", n, n == 1 ? "" : (n >= 2 && n <= 4) ? "Y" : "OW");
+    gfx_.text(3, 47, line);
+  }
 
   int16_t by = img_.height() - 10;
   if (nav && cfg_.hasTarget) {
@@ -514,7 +590,7 @@ void App::drawMap() {
     else snprintf(line, sizeof(line), "CEL %.1f km", dist / 1000.0);
     gfx_.text(3, by, line);
   }
-  if (gpsOn_) {
+  if (tracking()) {
     const char* hint = follow_ ? "SLEDZE POZYCJE" : "B2: MOJA POZYCJA";
     int16_t hy = portrait() ? by - 11 : by;   // portrait: own line above the distance
     gfx_.text(img_.width() - 3 - bhlmap::MapCursor::textWidth(hint), hy, hint);

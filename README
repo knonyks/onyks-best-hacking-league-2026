@@ -16,6 +16,8 @@ Definicje w kodzie: `esp_remote_device/include/pins.h` (przy zmianie pinów popr
 | GPIO19 | LoRa | MISO (VSPI) |
 | GPIO18 | LoRa | SCK (VSPI) |
 | GPIO5  | LoRa | CS (VSPI) |
+| GPIO36 | LoRa | DIO0 (VP, tylko wejście) |
+| –      | LoRa | RST niepodłączony (wewnętrzne podciąganie w SX1278) |
 | GPIO21 | Accel & Gyro | SDA |
 | GPIO22 | Accel & Gyro | SCL |
 | GPIO35 | GPS | ESP RX ← GPS TX (UART2) |
@@ -80,6 +82,13 @@ Kafelki opcji (obrót = wybór, klik = OK, przytrzymanie = zamknij, przycisk 1 =
   (wykrywane przy starcie, w logu `zoom N: ...`). Tryb ZOOM pojawia się, gdy na karcie są co najmniej 2 poziomy:
   `python maps.py generate --area warsaw --pbf mazowieckie-261204.osm.pbf --zoom 12 13 14 15 16`
   (z15 ~4×, z16 ~16× większe od z14). Aktualny poziom widać na mapie: `ENK: ... Z14`.
+- **LoRa – bunkry** (`USE_LORA 1` w `src/main.cpp`, biblioteka `esp_libraries/lora/bunker_lora`): urządzenie
+  tylko **odbiera** (RX) beacony bunkrów – nadajniki są osobnymi urządzeniami, które używają tej samej
+  biblioteki (`bunker::buildFrame` + `bunker::Radio::transmit`, 433 MHz, SF9). Na mapie: bunkry (kwadrat + `B1`, `B2`...),
+  ich incydenty (krzyżyk + `TUNEL` / `WODA` / `OGIEN` / `GAZ`), a przy < 3 bunkrach okręgi szacowanej
+  odległości. Z ≥ 3 bunkrów trilateracja RSSI daje naszą pozycję, gdy GPS nie ma fixa (`LORA: POZYCJA`).
+  Model odległości do kalibracji: `LORA_RSSI_AT_1M`, `LORA_PATH_LOSS_N` (RSSI i szacowana odległość
+  każdego pakietu są w logu: `LoRa: bunker N ... RSSI ... -> ~X m`).
 - **Symulacja GPS** (`SIM_GPS` w `src/main.cpp`: 0 = prawdziwy GPS, 1 = symulacja od `POS_LAT/POS_LON`,
   2 = start z pierwszego prawdziwego fixa, dalej symulacja): kafelek GPS ON zamiast UART uruchamia
   sztuczną pozycję – start w `POS_LAT/POS_LON`, co `SIM_GPS_PERIOD_MS` (3 s) przesunięcie o `SIM_GPS_STEP_M`
