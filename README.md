@@ -66,7 +66,7 @@ flowchart LR
         P["Barometer<br/>BMP280"] --> E
         S["SD card<br/>offline maps"] --> E
         I["Encoder +<br/>2 buttons"] --> E
-        E --> D["E-paper 2.9&quot;"]
+        E --> D["E-paper 2.9 inch"]
     end
 ```
 
