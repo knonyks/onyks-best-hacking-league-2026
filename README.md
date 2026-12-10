@@ -4,7 +4,8 @@
 
 # ONYKS – finding a shelter without GPS, internet or grid power
 
-> Built in 25 hours at the **BEST Hacking League 2026** hackathon (December 5–6, 2026).
+> 🏆 **Winner of the HARDWARE category** at the **BEST Hacking League 2026** hackathon.
+> Built in 25 hours, December 5–6, 2026, in Warsaw, Poland.
 
 In a crisis such as an armed conflict, a natural disaster or a long blackout, the cellular network, the internet and
 grid power stop working. GPS may be jammed or spoofed, so a phone can no longer show the way.
@@ -182,7 +183,7 @@ The firmware is written in C++ on ESP-IDF 5.5 (PlatformIO, `esp32dev` board).
 
 ## Authors
 
-Team at the **BEST Hacking League 2026** hackathon (25 h, December 5–6, 2026):
+Team at the **BEST Hacking League 2026** hackathon (25 h, December 5–6, 2026, Warsaw, Poland), winner of the **HARDWARE** category:
 
 - **Jakub Jastrzębski**
 - **Karol Ambroziński**
